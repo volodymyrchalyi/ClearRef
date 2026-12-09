@@ -156,6 +156,8 @@ class PureRefActions:
     def refresh_card_state(self, card):
         """Bring a card's look in line with its entry: layer, lock and grayscale."""
         card.setZValue(card.entry["z"])
+        if card.entry["type"] == "image" and hasattr(self, "apply_clip"):
+            self.apply_clip(card)
         if card.entry["id"] != self.model.get("lopa"):
             card.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not card.entry.get("locked"))
         image_item = getattr(card, "image_item", None)
@@ -333,7 +335,8 @@ def shortcut_summary():
         ("Ctrl+Alt+S", "Скласти стосом"),
         ("Ctrl+Alt+← → ↑ ↓", "Нормалізувати висоту / ширину / розмір / масштаб"),
         ("Ctrl+← → ↑ ↓", "Вирівняти краї"), ("↑ / ↓", "На передній / задній план"),
-        ("Ctrl+Shift+T", "Скинути трансформацію"), ("Alt+G", "Чорно-біле"), ("Alt+L", "Заблокувати фото"),
+        ("Ctrl+Shift+T", "Скинути трансформацію"), ("Ctrl+Alt+Shift+C / Ctrl+Shift+C", "Обрізати / Скинути обрізання"),
+        ("Ctrl+T", "Крізь вікно (кліки проходять наскрізь)"), ("Alt+G", "Чорно-біле"), ("Alt+L", "Заблокувати фото"),
         ("Alt+Shift+H / V", "Віддзеркалити"), ("Space / Ctrl+Space", "Наблизити виділене / Усе полотно"),
         ("← / →", "Попереднє / наступне фото"), ("Ctrl+0", "Масштаб 100%"), ("G", "Сітка"),
         ("Ctrl+N", "Нотатка"), ("Ctrl+Shift+D", "Малювати"),

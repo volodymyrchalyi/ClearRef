@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QDialog, Q
 from i18n import tr, set_language, current_language
 from pur_import import IDENTITY, read_pur
 from pureref_actions import PureRefActions
+from extra_features import ExtraFeatures
 import updater
 import theme
 
@@ -380,6 +381,9 @@ class BoardView(QGraphicsView):
             pixel = event.position().toPoint()
             position = self.mapToScene(pixel)
             photo = self.board.card_at(pixel)
+            if self.board.mode == "crop":
+                self.board.crop_press(position)
+                return
             if self.board.mode == "callout":
                 self.board.press_callout(pixel, position, photo)
                 return
@@ -454,6 +458,9 @@ class BoardView(QGraphicsView):
             self.photo_drag = (start, origins, grabbed.mapToScene(corner), False)
 
     def mouseMoveEvent(self, event):
+        if self.board.crop_drag is not None:
+            self.board.crop_move(self.mapToScene(event.position().toPoint()))
+            return
         if self.right_drag is not None:
             start, origin, opacity, translucent, moved = self.right_drag
             offset = event.globalPosition().toPoint() - start
@@ -513,6 +520,9 @@ class BoardView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == LEFT and self.board.crop_drag is not None:
+            self.board.crop_release(self.mapToScene(event.position().toPoint()))
+            return
         if event.button() == RIGHT:
             if self.right_drag is not None:
                 _, _, _, translucent, moved = self.right_drag
@@ -718,19 +728,23 @@ class BoardView(QGraphicsView):
         painter.restore()
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
+        if self.board.accepts_mime(event.mimeData()):
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
-        if event.mimeData().hasUrls():
+        if self.board.accepts_mime(event.mimeData()):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        files = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        mime = event.mimeData()
+        center = self.mapToScene(event.position().toPoint())
+        files = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
         if len(files) == 1 and Path(files[0]).suffix.lower() in (".pur", ".lopaboard"):
             self.board.open_path(files[0])
         elif files:
-            self.board.add_images(files, self.mapToScene(event.position().toPoint()))
+            self.board.add_images(files, center)
+        else:
+            self.board.drop_mime(mime, center)
         event.acceptProposedAction()
 
 
@@ -870,7 +884,7 @@ class NoteEditor(QTextEdit):
             super().keyPressEvent(event)
 
 
-class BoardWindow(PureRefActions, QMainWindow):
+class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
     def __init__(self):
         super().__init__()
         self.model = new_project()
@@ -999,6 +1013,7 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.make_pureref_actions()
         self.make_title_strip()
         self.setup_updates()
+        self.setup_extra_features()
         self.assign_icons()
         self.window_grips = [WindowGrip(self, x, y) for y in (-1, 0, 1) for x in (-1, 0, 1) if x or y]
         self.make_draw_palette()
@@ -1051,6 +1066,9 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.previous_image_action = self.action("Попереднє фото", lambda: self.focus_neighbor_image(-1), "Left")
         self.help_action = self.action("Довідка", self.show_help, "Ctrl+H")
         self.restart_action = self.action("Перезапустити ClearRef", self.request_restart)
+        self.passthrough_action = self.action("Крізь вікно (кліки проходять наскрізь)", self.set_passthrough, "Ctrl+T", True)
+        self.crop_action = self.action("Обрізати…", self.start_crop, "Ctrl+Alt+Shift+C")
+        self.reset_crop_action = self.action("Скинути обрізання", self.reset_crop, "Ctrl+Shift+C")
 
     def assign_icons(self):
         pairs = {
@@ -1070,7 +1088,8 @@ class BoardWindow(PureRefActions, QMainWindow):
             "maximize_action": "maximize", "stack_action": "stack", "front_action": "front",
             "back_action": "back", "reset_transform_action": "reset", "grayscale_action": "grayscale",
             "locked_action": "lock", "flip_x_action": "flip_h", "flip_y_action": "flip_v",
-            "restart_action": "restart",
+            "restart_action": "restart", "passthrough_action": "mode", "crop_action": "crop",
+            "reset_crop_action": "reset",
         }
         for attribute, name in pairs.items():
             action = getattr(self, attribute, None)
@@ -1165,7 +1184,7 @@ class BoardWindow(PureRefActions, QMainWindow):
             modes.addAction(self.escape_action)
 
         window = self.submenu(menu, "Вікно", "window")
-        window.addAction(self.stay_on_top_action)
+        window.addActions([self.stay_on_top_action, self.passthrough_action])
         window.addSeparator()
         window.addAction(theme.icon("opacity"), tr("Непрозорість…"), self.choose_opacity)
         window.addActions([self.opacity_up, self.opacity_down])
@@ -1209,6 +1228,10 @@ class BoardWindow(PureRefActions, QMainWindow):
         align.setEnabled(len(self.selected_photos()) >= 2)
         photos.addSeparator()
         photos.addActions([self.front_action, self.back_action])
+        photos.addSeparator()
+        photos.addActions([self.crop_action, self.reset_crop_action])
+        self.crop_action.setEnabled(len(self.selected_cards(("image",))) == 1)
+        self.reset_crop_action.setEnabled(any(card.entry.get("clip") for card in self.selected_cards(("image",))))
         photos.addSeparator()
         photos.addAction(self.reset_transform_action)
         photos.addAction(theme.icon("scale"), tr("Масштабувати…"), self.resize_photos).setEnabled(selected)
@@ -1936,6 +1959,7 @@ class BoardWindow(PureRefActions, QMainWindow):
         if kind == "image":
             if pixmap is not None:
                 clip = QGraphicsPathItem(shape, card)
+                clip.setData(0, "clip")
                 clip.setPen(QPen(Qt.PenStyle.NoPen))
                 clip.setFlag(ITEM.ItemClipsChildrenToShape)
                 child = QGraphicsPixmapItem(pixmap, clip)
@@ -1945,6 +1969,7 @@ class BoardWindow(PureRefActions, QMainWindow):
                 child.setTransform(fit * image_matrix)
             else:
                 child = QGraphicsPathItem(shape, card)
+                child.setData(0, "clip")
                 child.setBrush(QColor("#382c35"))
                 child.setPen(QPen(QColor("#b66d83")))
                 label = QGraphicsTextItem(tr("Зображення відсутнє"), child)
@@ -2260,6 +2285,9 @@ class BoardWindow(PureRefActions, QMainWindow):
             self.recovery_writer.shutdown(wait=True)
             self.poll_recovery()
             self.settings.setValue("window_geometry", self.saveGeometry())
+            if getattr(self, "passthrough", False):
+                from extra_features import unregister_hotkey
+                unregister_hotkey()
             if getattr(self, "restart_requested", False):
                 updater.start_new_instance(self.filename)
             event.accept()
@@ -2356,6 +2384,11 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.finish_note()
         self.cancel_callout_curve()
         self.mode = mode
+        if mode != "crop" and getattr(self, "crop_preview", None) is not None:
+            self.scene.removeItem(self.crop_preview)
+            self.crop_preview = None
+        if mode != "crop":
+            self.crop_drag = None
         self.pending = None
         self.callout_draft = None
         self.callout_sizing = False
@@ -3548,6 +3581,8 @@ class BoardWindow(PureRefActions, QMainWindow):
                 data = bytes(mime.data(fmt))
                 if self.add_image_data([(tr("Фото з буфера обміну"), "", data)], 1, center):
                     return
+        if self.drop_mime(mime, center):
+            return
         self.statusBar().showMessage(tr("У буфері обміну немає зображення."), 4000)
 
     def add_image_data(self, sources, total, center):

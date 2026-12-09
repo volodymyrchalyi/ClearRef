@@ -76,6 +76,7 @@ ICONS = {
     "select": '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/>',
     "escape": '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
     "camera": '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+    "crop": '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
     "next": '<path d="m9 6 6 6-6 6"/>',
     "previous": '<path d="m15 6-6 6 6 6"/>',
     "autosave": '<path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2z"/><path d="M12 10v4l2 1"/><circle cx="12" cy="13" r="4"/>',

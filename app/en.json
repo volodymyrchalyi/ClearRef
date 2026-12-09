@@ -275,5 +275,21 @@
   "Експортовано зображень: {count}": "Images exported: {count}",
   "Довідка ClearRef": "ClearRef help",
   "Гарячі клавіші (як у PureRef)": "Shortcuts (PureRef-style)",
-  "Ієрархія: LOPA і зв’язки": "Hierarchy: LOPA and links"
+  "Ієрархія: LOPA і зв’язки": "Hierarchy: LOPA and links",
+  "Крізь вікно (кліки проходять наскрізь)": "Transparent to mouse",
+  "Обрізати…": "Crop…",
+  "Скинути обрізання": "Reset cropping",
+  "Режим «крізь вікно» увімкнено. Ctrl+T або значок у треї вимикає його.": "Transparent to mouse is on. Press Ctrl+T or use the tray icon to turn it off.",
+  "Режим «крізь вікно» увімкнено. Вимкнути можна через значок у треї.": "Transparent to mouse is on. Use the tray icon to turn it off.",
+  "Режим «крізь вікно» вимкнено.": "Transparent to mouse is off.",
+  "Вимкнути «крізь вікно»": "Turn off transparent to mouse",
+  "Вибери одне фото, щоб обрізати.": "Select one image to crop.",
+  "Обведи рамкою частину фото, яку треба залишити. Esc скасовує.": "Drag a frame around the part of the image to keep. Esc cancels.",
+  "Рамка замала. Спробуй ще раз або натисни Esc.": "The frame is too small. Try again or press Esc.",
+  "Обрізати фото": "Crop image",
+  "Зображення з браузера": "Image from browser",
+  "Завантажую зображення: {count}…": "Downloading images: {count}…",
+  "Не вдалося завантажити зображення.": "Could not download the image.",
+  "Додано зображень з інтернету: {count}": "Images added from the web: {count}",
+  "За посиланням немає зображення.": "The link does not point to an image."
 }
