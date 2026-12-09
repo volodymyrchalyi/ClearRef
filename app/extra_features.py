@@ -114,6 +114,7 @@ class ExtraFeatures:
     # ============================================================ click-through window
     def setup_extra_features(self):
         self.passthrough = False
+        self.menu_anchor = None
         self.hotkey_filter = HotkeyFilter(self.disable_passthrough_from_outside)
         QApplication.instance().installNativeEventFilter(self.hotkey_filter)
         self.tray = None

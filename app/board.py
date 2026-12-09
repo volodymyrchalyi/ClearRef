@@ -26,6 +26,7 @@ from i18n import tr, set_language, current_language
 from pur_import import IDENTITY, read_pur
 from pureref_actions import PureRefActions
 from extra_features import ExtraFeatures
+from clipboard_items import ClipboardItems, MIME as ITEMS_MIME
 import updater
 import theme
 
@@ -884,7 +885,7 @@ class NoteEditor(QTextEdit):
             super().keyPressEvent(event)
 
 
-class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
+class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
     def __init__(self):
         super().__init__()
         self.model = new_project()
@@ -956,8 +957,8 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
         self.save_action = self.action("Зберегти", self.save, "Ctrl+S")
         self.save_as_action = self.action("Зберегти як", lambda: self.save(True), "Ctrl+Shift+S")
         self.add_action = self.action("Додати фото", self.add_dialog, "Ctrl+I")
-        self.paste_action = self.action("Вставити фото", self.paste_image, QKeySequence.StandardKey.Paste)
-        self.copy_action = self.action("Копіювати фото", self.copy_image, QKeySequence.StandardKey.Copy)
+        self.paste_action = self.action("Вставити", self.paste_image, QKeySequence.StandardKey.Paste)
+        self.copy_action = self.action("Копіювати", self.copy_items, QKeySequence.StandardKey.Copy)
         self.undo_action = self.action("Скасувати дію", self.history.undo, "Ctrl+Z")
         self.redo_action = self.action("Повторити дію", self.history.redo, "Ctrl+Y")
         self.redo_action.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
@@ -1278,7 +1279,11 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
 
         # Block 7: close
         menu.addAction(self.close_action)
-        menu.exec(global_pos)
+        self.menu_anchor = self.view.mapToScene(pixel)
+        try:
+            menu.exec(global_pos)
+        finally:
+            self.menu_anchor = None
         menu.deleteLater()
 
     # ---------- self-update ----------
@@ -3566,18 +3571,6 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
 
         return self.add_image_data(sources(), len(filenames), center)
 
-    def copy_image(self):
-        if self.loading:
-            return
-        photos = self.selected_photos()
-        if len(photos) != 1:
-            self.statusBar().showMessage(tr("Вибери одне фото для копіювання."), 4000)
-            return
-        asset = self.model["assets"][photos[0].entry["asset"]]
-        image, *_ = read_asset(asset.get("data"), max(asset["w"], asset["h"]))
-        if image is not None and not image.isNull():
-            QApplication.clipboard().setImage(image)
-
     def paste_image(self):
         if self.loading:
             return
@@ -3585,7 +3578,9 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
         mime = clipboard.mimeData()
         if mime is None:
             return
-        center = self.view.mapToScene(self.view.viewport().rect().center())
+        if mime.hasFormat(ITEMS_MIME) and self.paste_items(mime):
+            return
+        center = self.paste_target()
         files = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
         if files and self.add_images(files, center):
             return

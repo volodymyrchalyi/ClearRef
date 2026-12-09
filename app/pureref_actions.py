@@ -306,7 +306,8 @@ class PureRefActions:
         dialog.resize(760, 640)
         layout = QVBoxLayout(dialog)
         text = QTextBrowser(dialog)
-        start = Path(__file__).resolve().parent.parent / "START.txt"
+        from i18n import current_language
+        start = Path(__file__).resolve().parent.parent / ("START_en.txt" if current_language() == "en" else "START.txt")
         try:
             body = start.read_text(encoding="utf-8")
         except OSError:

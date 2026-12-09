@@ -1,0 +1,31 @@
+CLEARREF · Windows x64 · English quick guide
+
+Switch the interface language: right-click → Settings → Language.
+
+BASICS
+• Open: Ctrl+O (.pur from PureRef 2.1 is read-only, .lopaboard is ClearRef's own format).
+  Drag files into the window, or paste with Ctrl+V (screenshots, copied images, image links).
+• Save: Ctrl+S / Ctrl+Shift+S. Autosave keeps a copy in %LOCALAPPDATA%\ClearRef\Autosave.
+• Right-click opens the full menu. Right-drag moves the window, middle-drag or Alt+left-drag pans the canvas,
+  the wheel zooms. Move the mouse to the top edge to show the title bar (undo/redo, opacity, pin, window buttons).
+
+IMAGES AND OBJECTS
+• Ctrl+C / Ctrl+V copies and pastes any selected objects (photos, notes, drawings). Pasted objects appear under
+  the mouse pointer exactly as copied.
+• Scale: corner handles, or Ctrl+Alt + drag. Rotate: Ctrl + drag (Ctrl+Shift snaps to 45°).
+  Flip: Alt+Shift+H / Alt+Shift+V. Crop: Ctrl+Alt+Shift+C, reset with Ctrl+Shift+C.
+• Normalize size: Ctrl+Alt+arrows. Arrange: Ctrl+P (optimal), Ctrl+Alt+N / A / R. Stack: Ctrl+Alt+S.
+• Layers: Up / Down arrows. Grayscale: Alt+G. Lock: Alt+L. Reset transform: Ctrl+Shift+T.
+• Notes: N. Drawing: D. Ruler: R. Grid: G.
+
+WINDOW
+• Always on top: Ctrl+Shift+A. Opacity: Ctrl+Shift+= / Ctrl+Shift+-.
+• Transparent to mouse: Ctrl+T (mouse clicks pass through the window; press Ctrl+T again or use the tray icon).
+
+CLEARREF EXTRAS
+• Hierarchy: mark a LOPA scheme (L), lock it (K), link photos (C) and add precise callouts (V).
+  See the Ukrainian START.txt for the full description of these tools.
+
+UPDATES
+• When a new version is copied into the app folder, ClearRef restarts itself (or shows a "Restart" button
+  if the board has unsaved changes).
