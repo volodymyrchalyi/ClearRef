@@ -503,10 +503,7 @@ class BoardView(QGraphicsView):
                         # un-maximize like a title-bar drag: keep the cursor at the same relative spot
                         fraction = (start.x() - board.x()) / max(1, board.width())
                         grab_y = max(10, min(start.y() - board.y(), 60))
-                        size = board.normalGeometry().size()
-                        board.showNormal()
-                        if size.isValid():
-                            board.resize(size)
+                        board.restore_from_maximized()
                         origin = start - QPoint(round(board.width() * fraction), grab_y)
                     board.move(origin + offset)
                 self.right_drag = (start, origin, opacity, translucent, True)
@@ -847,6 +844,8 @@ class WindowGrip(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == LEFT:
+            if self.parentWidget().isMaximized():
+                self.parentWidget().restore_from_maximized()
             self.drag = event.globalPosition().toPoint(), self.parentWidget().geometry()
         else:
             event.ignore()
@@ -895,10 +894,7 @@ class WindowTitleStrip(QWidget):
             self.offset = board.mapFromGlobal(self.start)
             if board.isMaximized():
                 fraction = self.offset.x() / max(1, board.width())
-                size = board.normalGeometry().size()
-                board.showNormal()
-                if size.isValid():
-                    board.resize(size)
+                board.restore_from_maximized()
                 self.offset.setX(round(board.width() * fraction))
         board.move(position - self.offset)
 
@@ -1609,9 +1605,23 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         if ok:
             self.set_interface_font_size(size)
 
+    def restore_from_maximized(self):
+        """Leave the maximized state and make sure the window really gets a smaller size."""
+        screen = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        normal = self.normalGeometry()
+        size = normal.size()
+        if not size.isValid() or (size.width() >= screen.width() - 8 and size.height() >= screen.height() - 8):
+            size = QSize(round(screen.width() * .7), round(screen.height() * .75))
+        position = normal.topLeft() if normal.isValid() else screen.topLeft() + QPoint(60, 60)
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMaximized & ~Qt.WindowState.WindowFullScreen)
+        self.showNormal()
+        QApplication.processEvents()
+        self.setGeometry(QRect(position, size))
+        self.layout_window_grips()
+
     def toggle_maximized(self):
         if self.isMaximized():
-            self.showNormal()
+            self.restore_from_maximized()
         else:
             self.showMaximized()
 
