@@ -1151,36 +1151,13 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
                              lambda: self.export_annotated_photo(exportable))
         menu.addSeparator()
 
-        # Block 1: help, hierarchy (ClearRef links), settings
-        menu.addAction(self.help_action)
+        # Block 1: hierarchy (ClearRef links)
         links = self.submenu(menu, "Ієрархія: LOPA і зв’язки", "hierarchy")
         links.addActions([self.lopa_action, self.lock_action, self.focus_action])
         links.addSeparator()
         links.addActions([self.link_action, self.callout_action, self.color_action])
         links.addSeparator()
         links.addAction(theme.icon("delete"), tr("Видалити виділені зв’язки"), self.delete_links)
-        settings = self.submenu(menu, "Налаштування", "settings")
-        language = self.submenu(settings, "Мова", "language")
-        for code, name in (("uk", "Українська"), ("en", "English")):
-            item = language.addAction(name)
-            item.setCheckable(True)
-            item.setChecked(current_language() == code)
-            item.triggered.connect(lambda checked=False, value=code: self.choose_language(value))
-        settings.addAction(theme.icon("font"), tr("Розмір шрифту інтерфейсу…"), self.choose_interface_font_size)
-        recovery = self.submenu(settings, "Автозбереження", "autosave")
-        automatic = recovery.addAction(tr("Автоматично зберігати копію"))
-        automatic.setCheckable(True)
-        automatic.setChecked(self.recovery_enabled())
-        automatic.toggled.connect(self.enable_recovery)
-        recovery.addAction(theme.icon("open"), tr("Відкрити копію…"), self.open_recovery)
-        recovery.addAction(theme.icon("open"), tr("Відкрити папку копій"), self.open_recovery_folder)
-        settings.addSeparator()
-        settings.addAction(self.restart_action)
-        settings.addAction(tr("Версія {version}", version=updater.VERSION)).setEnabled(False)
-        menu.addSeparator()
-
-        # Block 2: history
-        menu.addActions([self.undo_action, self.redo_action])
         menu.addSeparator()
 
         # Block 3: clipboard and quick creation
@@ -1277,7 +1254,29 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
         menu.addAction(self.new_action)
         menu.addSeparator()
 
-        # Block 6: close
+        # Block 6: settings and help, then close
+        settings = self.submenu(menu, "Налаштування", "settings")
+        language = self.submenu(settings, "Мова", "language")
+        for code, name in (("uk", "Українська"), ("en", "English")):
+            item = language.addAction(name)
+            item.setCheckable(True)
+            item.setChecked(current_language() == code)
+            item.triggered.connect(lambda checked=False, value=code: self.choose_language(value))
+        settings.addAction(theme.icon("font"), tr("Розмір шрифту інтерфейсу…"), self.choose_interface_font_size)
+        recovery = self.submenu(settings, "Автозбереження", "autosave")
+        automatic = recovery.addAction(tr("Автоматично зберігати копію"))
+        automatic.setCheckable(True)
+        automatic.setChecked(self.recovery_enabled())
+        automatic.toggled.connect(self.enable_recovery)
+        recovery.addAction(theme.icon("open"), tr("Відкрити копію…"), self.open_recovery)
+        recovery.addAction(theme.icon("open"), tr("Відкрити папку копій"), self.open_recovery_folder)
+        settings.addSeparator()
+        settings.addAction(self.restart_action)
+        settings.addAction(tr("Версія {version}", version=updater.VERSION)).setEnabled(False)
+        menu.addAction(self.help_action)
+        menu.addSeparator()
+
+        # Block 7: close
         menu.addAction(self.close_action)
         menu.exec(global_pos)
         menu.deleteLater()
@@ -1336,6 +1335,8 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
         self.lock_action.setToolTip(tr("Заблокувати виділення та перетягування LOPA (K)"))
         self.opacity_label.setText(tr("Непрозорість"))
         for label, button in self.title_buttons.items():
+            button.setToolTip(tr(label))
+        for (button, _, _), label in zip(self.history_buttons, ("Скасувати дію", "Повторити дію")):
             button.setToolTip(tr(label))
         self.translate_draw_palette()
         self.translate_callout_palette()
@@ -1437,7 +1438,18 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
             QSlider::handle:horizontal {background:#333333;width:16px;height:16px;margin:-4px 0;border-radius:8px;}
             QSlider::handle:horizontal:hover {background:#4a4a4a;}""")
         layout = QHBoxLayout(self.title_strip)
-        layout.setContentsMargins(12, 2, 3, 2)
+        layout.setContentsMargins(8, 2, 3, 2)
+        self.history_buttons = []
+        for icon_name, tooltip, action in (("undo", "Скасувати дію", self.undo_action),
+                                           ("redo", "Повторити дію", self.redo_action)):
+            button = QPushButton()
+            button.setIconSize(QSize(16, 16))
+            button.setFixedSize(28, 28)
+            button.setToolTip(tr(tooltip))
+            button.clicked.connect(lambda checked=False, target=action: target.trigger())
+            self.history_buttons.append((button, icon_name, action))
+            layout.addWidget(button)
+        layout.addSpacing(6)
         self.title_label = QLabel(self.windowTitle())
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.windowTitleChanged.connect(self.title_label.setText)
@@ -1480,6 +1492,7 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
             else:
                 button.clicked.connect(command)
             layout.addWidget(button)
+        self.refresh_history_actions()
         self.title_strip.hide()
         self.title_timer = QTimer(self)
         self.title_timer.timeout.connect(self.update_title_strip)
@@ -1794,6 +1807,9 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
     def refresh_history_actions(self):
         self.undo_action.setEnabled(not self.loading and self.history.canUndo())
         self.redo_action.setEnabled(not self.loading and self.history.canRedo())
+        for button, icon_name, action in getattr(self, "history_buttons", ()):
+            button.setEnabled(action.isEnabled())
+            button.setIcon(theme.icon(icon_name, "#ffffff" if action.isEnabled() else "#5f5f5f"))
 
     def edit_state(self):
         state = {key: deepcopy(self.model[key]) for key in ("lopa", "links", "color")}
