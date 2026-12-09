@@ -95,7 +95,6 @@ def icon(name, color=ICON):
                f'stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
                f'{body.replace("#cfcfcf", color)}</svg>')
         data = QByteArray(svg.encode("utf-8"))
-        # Rendered through Qt's SVG image plugin (imageformats/qsvg), so no QtSvg Python module is needed.
         for size in (16, 20, 24, 32, 48):
             for ratio in (1, 2):
                 buffer = QBuffer(data)
