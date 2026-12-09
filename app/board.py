@@ -16,10 +16,10 @@ import uuid
 from zipfile import ZipFile, ZIP_STORED
 
 from PySide6.QtCore import QByteArray, QBuffer, QDataStream, QEvent, QIODevice, QLineF, QPoint, QPointF, QRect, QRectF, QSaveFile, QSettings, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap, QTextCharFormat, QTextCursor, QTextDocument, QTransform, QUndoCommand, QUndoStack
+from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap, QTextCharFormat, QFont, QTextCursor, QTextDocument, QTransform, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QInputDialog, QGraphicsEllipseItem,
     QGraphicsItem, QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem,
-    QGraphicsScene, QGraphicsTextItem, QGraphicsView, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider,
+    QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsTextItem, QGraphicsView, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider,
     QHeaderView, QSpinBox, QTextEdit, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from i18n import tr, set_language, current_language
@@ -39,6 +39,7 @@ FRAME_MARGIN = 7
 BELOW = -2_000_000_000
 LINK_Z = -1_000_000_000
 PIN_Z = 2_000_000_000
+CAMERA_WIDTH = 1.4  # camera strokes are drawn slightly heavier than ordinary lines
 GRID_DEFAULTS = {"style": "dots", "step": 16, "snap": False}
 
 
@@ -586,6 +587,10 @@ class BoardView(QGraphicsView):
             return
         if not self.board.mode and event.button() == LEFT:
             pixel = event.position().toPoint()
+            camera = self.board.card_at(pixel, ("drawing",))
+            if camera is not None and camera.entry.get("camera"):
+                self.board.edit_camera_label(camera)
+                return
             card = self.board.card_at(pixel, ("image", "note"))
             if card is not None and card.flags() & ITEM.ItemIsSelectable:
                 if card.entry["type"] == "note":
@@ -1171,6 +1176,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         if card is not None and card.entry.get("camera"):
             modes.addSeparator()
             modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
+            modes.addAction(theme.icon("note"), tr("Підпис камери…"), lambda: self.edit_camera_label(card))
         callout = self.callout_at(pixel, self.card_at(pixel))
         if callout is not None:
             modes.addAction(theme.icon("link"), tr("Зв’язок від позначки"), lambda: self.start_callout(callout))
@@ -1866,7 +1872,8 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 self.make_card(entry)
             else:
                 redraw_note = entry["type"] == "note" and entry["html"] != card.entry["html"]
-                redraw_drawing = entry["type"] == "drawing" and entry["strokes"] != card.entry["strokes"]
+                redraw_drawing = entry["type"] == "drawing" and (entry["strokes"] != card.entry["strokes"]
+                                                                 or entry.get("label") != card.entry.get("label"))
                 card.entry = entry
                 if redraw_note:
                     self.render_note(card)
@@ -1902,6 +1909,8 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.guide.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self.guide.setZValue(PIN_Z)
         self.scene.addItem(self.guide)
+        self.guide_fill = QGraphicsPathItem(self.guide)
+        self.guide_fill.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self.guide.hide()
         self.callout_preview_mark = QGraphicsPathItem()
         self.callout_preview_mark.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
@@ -2034,7 +2043,74 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 child.setBrush(pen.color())
                 shape.addPath(path)
             shape.addPath(QPainterPathStroker(pen).createStroke(path))
+        label = card.entry.get("label")
+        if label and card.entry.get("camera") and len(card.entry["strokes"]) >= 2:
+            shape.addPath(self.render_camera_label(card, str(label)))
         card.setPath(shape)
+
+    def render_camera_label(self, card, text):
+        """Rounded label with a short leader line behind a camera; returns its outline for hit testing."""
+        stroke = card.entry["strokes"][0]
+        fan = path_from(stroke["path"])
+        first, last = fan.elementAt(0), fan.elementAt(fan.elementCount() - 1)
+        end = QPointF((first.x + last.x) / 2, (first.y + last.y) / 2)
+        length = math.hypot(end.x(), end.y())
+        unit = end / length if length else QPointF(0, -1)
+        length = length or 60
+        color = QColor(stroke["color"])
+        line_width = stroke["width"]
+        size = max(12.0, min(length * .26, 64.0))
+        font = QFont()
+        font.setBold(True)
+        font.setPixelSize(round(size))
+        caption = QGraphicsSimpleTextItem(text)
+        caption.setFont(font)
+        caption.setBrush(QColor("#ffffff"))
+        text_box = caption.boundingRect()
+        width, height = text_box.width() + size * .9, text_box.height() + size * .3
+        half = length * .17
+        gap = size * .55
+        radius = half * 1.45  # the rotated square fits inside this circle
+        reach = width / 2 * abs(unit.x()) + height / 2 * abs(unit.y())
+        distance = radius + gap + reach
+        center = -unit * distance
+        # the leader runs along the camera axis up to the point where it enters the label
+        inside = min(width / 2 / abs(unit.x()) if abs(unit.x()) > .01 else 1e9,
+                     height / 2 / abs(unit.y()) if abs(unit.y()) > .01 else 1e9)
+        leader = QPainterPath(-unit * half)
+        leader.lineTo(-unit * (distance - inside + line_width))
+        leader_item = QGraphicsPathItem(leader, card)
+        leader_pen = QPen(color, line_width)
+        leader_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        leader_item.setPen(leader_pen)
+        box = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
+        outline = QPainterPath()
+        outline.addRoundedRect(box, height / 2, height / 2)
+        pill = QGraphicsPathItem(outline, card)
+        pill_pen = QPen(color, max(line_width * .8, 1.2))
+        pill.setPen(pill_pen)
+        pill.setBrush(QColor("#181818"))
+        caption.setParentItem(pill)
+        caption.setPos(box.center().x() - text_box.width() / 2, box.center().y() - text_box.height() / 2)
+        result = QPainterPath()
+        result.addRoundedRect(box.adjusted(-line_width, -line_width, line_width, line_width), height / 2, height / 2)
+        return result
+
+    def edit_camera_label(self, card):
+        current = str(card.entry.get("label") or "")
+        text, accepted = QInputDialog.getText(self, tr("Підпис камери"), tr("Номер місця або назва кадру (наприклад 7D чи Cabin1_Front):"),
+                                              text=current)
+        text = text.strip()
+        if not accepted or text == current:
+            return False
+        before = self.edit_state()
+        if text:
+            card.entry["label"] = text
+        else:
+            card.entry.pop("label", None)
+        self.render_drawing(card)
+        self.record_edit(before, tr("Підпис камери"))
+        return True
 
     def render_note(self, card):
         entry = card.entry
@@ -2423,6 +2499,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.measuring = None
         self.measurements.clear()
         self.guide.hide()
+        self.guide_fill.setPath(QPainterPath())
         self.callout_preview_mark.hide()
         self.lopa_action.setChecked(mode == "lopa")
         self.link_action.setChecked(mode == "link")
@@ -2614,7 +2691,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         camera_icon.fill(Qt.GlobalColor.transparent)
         painter = QPainter(camera_icon)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#e6edf3"), 1.7))
+        painter.setPen(QPen(QColor("#e6edf3"), 2.2))
         fan, body = self.camera_paths(QPointF(12, 18), QPointF(12, 5))
         painter.drawPath(fan)
         painter.fillPath(body, QColor("#e6edf3"))
@@ -2729,6 +2806,8 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
             paths = self.camera_paths(start, position)
             path = paths[0] + paths[1]
             self.drawing = start, paths, parent, kind, width, color
+            self.show_camera_guide(paths, color)
+            return
         elif kind == "line":
             path = QPainterPath(start)
             path.lineTo(position)
@@ -2757,20 +2836,34 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                     path.lineTo(position)
                     path.lineTo(base - side)
             self.drawing = start, path, parent, kind, width, color
+        self.guide_fill.setPath(QPainterPath())
         self.guide.setPath(path)
+
+    def show_camera_guide(self, paths, color):
+        """Live preview of a camera: open rays plus a filled body, drawn a little heavier than other strokes."""
+        pen = QPen(QColor(color), self.draw_width * CAMERA_WIDTH)
+        pen.setCosmetic(True)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        self.guide.setPen(pen)
+        self.guide.setPath(paths[0])
+        self.guide_fill.setPen(pen)
+        self.guide_fill.setBrush(QColor(color))
+        self.guide_fill.setPath(paths[1])
 
     def finish_drawing(self, position, snap=False):
         self.extend_drawing(position, snap)
         start, path, parent, kind, width, color = self.drawing
         self.drawing = None
         self.guide.hide()
+        self.guide_fill.setPath(QPainterPath())
         paths = path if kind == "camera" else (path,)
         if paths[0].isEmpty() or (kind != "free" and start == position):
             return
         before = self.edit_state()
         editing = self.camera_edit if kind == "camera" else None
         transform = QTransform.fromTranslate(-start.x(), -start.y())
-        stroke_width = width / self.view.transform().m11()
+        stroke_width = width * (CAMERA_WIDTH if kind == "camera" else 1) / self.view.transform().m11()
         if editing is not None:
             transform, valid = editing.sceneTransform().inverted()
             if not valid:
@@ -2789,6 +2882,8 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.scene.clearSelection()
         card.setSelected(True)
         self.record_edit(before, tr("Змінити напрям і розмір камери" if editing is not None else "Намалювати штрих"))
+        if kind == "camera" and editing is None:
+            QTimer.singleShot(0, lambda: self.edit_camera_label(card) if card.entry["id"] in self.cards else None)
 
     def choose_lopa(self, enabled):
         self.set_mode("lopa" if enabled else "")

@@ -323,5 +323,8 @@
   "Середня кнопка / Alt + ліва": "Middle button / Alt + left",
   "Рухати полотно": "Pan canvas",
   "Права кнопка (перетяг)": "Right button (drag)",
-  "Рухати вікно": "Move window"
+  "Рухати вікно": "Move window",
+  "Підпис камери": "Camera label",
+  "Підпис камери…": "Camera label…",
+  "Номер місця або назва кадру (наприклад 7D чи Cabin1_Front):": "Seat number or frame name (for example 7D or Cabin1_Front):"
 }
