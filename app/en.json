@@ -326,5 +326,14 @@
   "Рухати вікно": "Move window",
   "Підпис камери": "Camera label",
   "Підпис камери…": "Camera label…",
-  "Номер місця або назва кадру (наприклад 7D чи Cabin1_Front):": "Seat number or frame name (for example 7D or Cabin1_Front):"
+  "Номер місця або назва кадру (наприклад 7D чи Cabin1_Front):": "Seat number or frame name (for example 7D or Cabin1_Front):",
+  "Налаштування сітки": "Grid settings",
+  "Налаштування сітки…": "Grid settings…",
+  "Колір": "Colour",
+  "Крок": "Spacing",
+  "Гаразд": "OK",
+  "Типові значення": "Defaults",
+  "Колір сітки": "Grid colour",
+  "Товщина лінії": "Line width",
+  "Розмір точки": "Dot size"
 }

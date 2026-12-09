@@ -29,6 +29,8 @@ from extra_features import ExtraFeatures
 from clipboard_items import ClipboardItems, MIME as ITEMS_MIME
 import updater
 import theme
+import grid_settings
+from grid_settings import GRID_DEFAULTS
 
 
 ITEM = QGraphicsItem.GraphicsItemFlag
@@ -40,7 +42,6 @@ BELOW = -2_000_000_000
 LINK_Z = -1_000_000_000
 PIN_Z = 2_000_000_000
 CAMERA_WIDTH = 1.4  # camera strokes are drawn slightly heavier than ordinary lines
-GRID_DEFAULTS = {"style": "dots", "step": 16, "snap": False}
 
 
 def new_project():
@@ -619,7 +620,11 @@ class BoardView(QGraphicsView):
         step = self.grid_step()
         xs = range(math.floor(rect.left() / step) * step, math.ceil(rect.right() / step) * step + 1, step)
         ys = range(math.floor(rect.top() / step) * step, math.ceil(rect.bottom() / step) * step + 1, step)
-        pen = QPen(QColor(theme.GRID_LINE if style == "lines" else theme.GRID_DOT), 1 if style == "lines" else 3)
+        grid = self.board.grid
+        if style == "lines":
+            pen = QPen(QColor(grid["line_color"]), grid["line_width"])
+        else:
+            pen = QPen(QColor(grid["dot_color"]), grid["dot_size"])
         pen.setCosmetic(True)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -895,7 +900,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         super().__init__()
         self.model = new_project()
         self.cards, self.link_items, self.cache = {}, {}, {}
-        self.grid = GRID_DEFAULTS.copy()
+        self.grid = GRID_DEFAULTS.copy()  # replaced by the saved app-wide grid right after QSettings is created
         self.filename = ""
         self.changed = False
         self.unsaved_import = False
@@ -933,9 +938,11 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.settings = QSettings("ClearRef", "ClearRef")
         self.note_font = QTextDocument().defaultFont()
-        self.draw_kind = "free"
-        self.draw_width = 3
-        self.draw_color = None
+        self.grid = grid_settings.load(self.settings)
+        kind = self.settings.value("draw/kind", "free", type=str)
+        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "arrow", "camera") else "free"
+        self.draw_width = min(max(self.settings.value("draw/width", 3, type=int), 1), 40)
+        self.draw_color = self.settings.value("draw/color", "", type=str) or None
         ui_size = self.settings.value("interface_font_size", 0, type=int)
         if ui_size > 0:
             self.set_interface_font_size(ui_size)
@@ -1208,6 +1215,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
             action.setChecked(self.grid["style"] == style)
             action.triggered.connect(lambda checked=False, value=style: self.set_grid(style=value))
         grid.addSeparator()
+        grid.addAction(theme.icon("settings"), tr("Налаштування сітки…"), self.open_grid_settings)
         grid.addAction(tr("Крок сітки…"), self.change_grid_step)
         snap = grid.addAction(tr("Прив’язка до сітки"))
         snap.setCheckable(True)
@@ -1669,7 +1677,10 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 card.setSelected(True)
 
     def toggle_grid(self):
-        self.set_grid(style="lines" if self.grid["style"] == "none" else "none")
+        if self.grid["style"] == "none":
+            self.set_grid(style=self.grid.get("shown_style", "dots"))
+        else:
+            self.set_grid(style="none")
 
     def selected_photos(self):
         return [item for item in self.scene.selectedItems() if isinstance(item, Card)
@@ -1794,12 +1805,22 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.place_cards(positions)
         self.record_edit(before, tr("Вирівняти фото"))
 
-    def set_grid(self, **settings):
-        before = self.edit_state()
-        self.grid.update(settings)
+    def apply_grid(self, values):
+        """Show a grid look without storing it (used for live preview)."""
+        self.grid = grid_settings.clean(values)
         self.model["grid"] = self.grid.copy()
         self.view.viewport().update()
-        self.record_edit(before, tr("Змінити сітку"))
+
+    def set_grid(self, **settings):
+        """The grid is an app-wide preference: stored for every board and every launch, not part of undo."""
+        values = dict(self.grid, **settings)
+        if values["style"] != "none":
+            values["shown_style"] = values["style"]
+        self.apply_grid(values)
+        grid_settings.save(self.settings, self.grid)
+
+    def open_grid_settings(self):
+        grid_settings.GridDialog(self).exec()
 
     def change_grid_step(self):
         value, ok = QInputDialog.getInt(self, tr("Крок сітки"), tr("Крок в одиницях полотна"), self.grid["step"], 5, 10000)
@@ -1826,7 +1847,6 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         state = {key: deepcopy(self.model[key]) for key in ("lopa", "links", "color")}
         state["lopa_locked"] = self.model.get("lopa_locked", False)
         state["assets"] = self.model["assets"].copy()
-        state["grid"] = self.grid.copy()
         state["items"] = []
         for card in self.cards.values():
             entry = deepcopy(card.entry)
@@ -1854,7 +1874,6 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.view.transform_drag = None
         self.view.photo_drag = None
         items = deepcopy(state["items"])
-        self.grid = state["grid"].copy()
         self.model.update(grid=self.grid.copy(), items=items, assets=state["assets"].copy(), lopa=state["lopa"],
                           lopa_locked=state["lopa_locked"], color=state["color"],
                           links=deepcopy(state["links"]))
@@ -2189,7 +2208,8 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.recovery_pending = False
         self.reset_scene()
         self.model, self.filename = model, filename
-        self.grid = GRID_DEFAULTS | model.get("grid", {})
+        self.grid = grid_settings.load(self.settings)
+        model["grid"] = self.grid.copy()
         self.loading = True
         for entry in model["items"]:
             self.make_card(entry)
@@ -2704,7 +2724,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 self.camera_draw_action = button
             button.setCheckable(True)
             button.setChecked(kind == self.draw_kind)
-            button.triggered.connect(lambda checked=False, value=kind: setattr(self, "draw_kind", value))
+            button.triggered.connect(lambda checked=False, value=kind: self.set_draw_kind(value))
             tools.addAction(button)
             self.draw_buttons.append((button, label))
         self.draw_palette.addSeparator()
@@ -2725,7 +2745,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.draw_width_input.setRange(1, 40)
         self.draw_width_input.setSuffix(" px")
         self.draw_width_input.setValue(self.draw_width)
-        self.draw_width_input.valueChanged.connect(lambda width: setattr(self, "draw_width", width))
+        self.draw_width_input.valueChanged.connect(self.set_draw_width)
         self.draw_palette.addWidget(self.draw_width_input)
         self.draw_buttons.append((self.draw_width_input, "Товщина штриха"))
         self.draw_palette.addSeparator()
@@ -2747,7 +2767,16 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
 
     def set_draw_color(self, color):
         self.draw_color = color
+        self.settings.setValue("draw/color", color or "")
         self.update_draw_swatch()
+
+    def set_draw_kind(self, kind):
+        self.draw_kind = kind
+        self.settings.setValue("draw/kind", kind)
+
+    def set_draw_width(self, width):
+        self.draw_width = width
+        self.settings.setValue("draw/width", width)
 
     def choose_draw_color(self):
         color = QColorDialog.getColor(QColor(self.draw_color or self.model["color"]), self, tr("Колір штриха"))
