@@ -89,6 +89,11 @@ def write_recovery(target, model):
     save_project(str(target), model)
 
 
+BASE_TIER = 840
+LOPA_TIER = 3600
+TIERS = (840, 1680, 3360, 6720, None)
+
+
 def read_asset(data, limit):
     if not data:
         return None, 0, 0, ""
@@ -103,6 +108,28 @@ def read_asset(data, limit):
         reader.setScaledSize(size.scaled(QSize(limit, limit), Qt.AspectRatioMode.KeepAspectRatio))
     format_ = bytes(reader.format()).decode("ascii", "replace")
     return reader.read(), size.width(), size.height(), format_
+
+
+RAW_IMAGE_FORMATS = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff")
+
+
+def clipboard_image_bytes(mime, image_getter):
+    """Original bytes of a clipboard/dropped image when it carries an encoded file (no re-encoding);
+    otherwise the bitmap saved losslessly as PNG."""
+    for fmt in RAW_IMAGE_FORMATS:
+        if mime.hasFormat(fmt):
+            data = bytes(mime.data(fmt))
+            image, *_ = read_asset(data, 1)
+            if image is not None and not image.isNull():
+                return data
+    image = image_getter()
+    if image is None or image.isNull():
+        return None
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if image.save(buffer, "PNG", 100):
+        return bytes(buffer.data())
+    return None
 
 
 def path_from(encoded):
@@ -923,6 +950,14 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.measurements = []
         self.inline_note = None
         self.view_history = []
+        self.tier_timer = QTimer(self)
+        self.tier_timer.setSingleShot(True)
+        self.tier_timer.setInterval(180)
+        self.tier_timer.timeout.connect(self.refresh_tiers)
+        self.tier_watch = QTimer(self)
+        self.tier_watch.setInterval(250)
+        self.tier_watch.timeout.connect(self.watch_view)
+        self.tier_watch.start()
         self.wheel_burst = QTimer(self)
         self.wheel_burst.setSingleShot(True)
         self.wheel_burst.setInterval(275)
@@ -2001,14 +2036,13 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
             image_matrix = QTransform(*entry["image_matrix"])
             if shape.isEmpty():
                 shape.addRect(image_matrix.mapRect(QRectF(0, 0, w, h)))
-            key = (entry["asset"], 3600 if entry["id"] == self.model["lopa"] else 840)
-            if key not in self.cache:
-                image, _, _, _ = read_asset(asset.get("data"), key[1])
-                self.cache[key] = QPixmap.fromImage(image) if image is not None and not image.isNull() else None
-            pixmap = self.cache[key]
+            tier = self.base_tier(entry)
+            pixmap = self.tier_pixmap(entry["asset"], tier)
         else:
             shape = QPainterPath()
         card = Card(self, entry, shape)
+        if kind == "image":
+            card.tier = tier
         if kind == "image":
             if pixmap is not None:
                 clip = QGraphicsPathItem(shape, card)
@@ -2038,6 +2072,87 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         if kind == "image" and entry.get("grayscale"):
             self.refresh_card_state(card)
         return card
+
+    # ---- full-quality display: the pixmap resolution follows the zoom level
+    def base_tier(self, entry):
+        return LOPA_TIER if entry["id"] == self.model.get("lopa") else BASE_TIER
+
+    def tier_pixmap(self, asset_id, tier):
+        """Pixmap of an asset decoded so that its longest side is `tier` pixels (None = original size)."""
+        key = (asset_id, tier or 0)
+        if key not in self.cache:
+            asset = self.model["assets"].get(asset_id, {})
+            image, _, _, _ = read_asset(asset.get("data"), tier)
+            self.cache[key] = QPixmap.fromImage(image) if image is not None and not image.isNull() else None
+        return self.cache[key]
+
+    def apply_tier(self, card, tier):
+        asset = self.model["assets"].get(card.entry["asset"], {})
+        w, h = asset.get("w") or 600, asset.get("h") or 360
+        pixmap = self.tier_pixmap(card.entry["asset"], tier)
+        child = getattr(card, "image_item", None)
+        if pixmap is None or child is None:
+            return
+        card.tier = tier
+        child.setPixmap(pixmap)
+        child.setTransform(QTransform.fromScale(w / pixmap.width(), h / pixmap.height())
+                           * QTransform(*card.entry["image_matrix"]))
+        if card.entry.get("grayscale"):
+            self.refresh_card_state(card)
+
+    def wanted_tier(self, card, visible):
+        asset = self.model["assets"].get(card.entry["asset"], {})
+        side = max(asset.get("w") or 0, asset.get("h") or 0)
+        base = self.base_tier(card.entry)
+        if not visible or side <= base:
+            return base
+        matrix = card.sceneTransform() if card.scene() else QTransform(*card.entry["matrix"])
+        image_matrix = QTransform(*card.entry["image_matrix"])
+        scale = math.sqrt(abs(matrix.determinant() * image_matrix.determinant())) * self.view.transform().m11()
+        scale *= self.view.devicePixelRatioF()
+        needed = side * scale
+        for tier in TIERS:
+            if tier is None or tier >= side:
+                return None if side > base else base
+            if tier >= needed:
+                return max(tier, base)
+        return None
+
+    def refresh_tiers(self, limit=2):
+        """Load sharper pixmaps for photos that are zoomed in, drop them for photos that are not."""
+        if self.loading:
+            return
+        area = self.view.mapToScene(self.view.viewport().rect()).boundingRect()
+        changed = 0
+        pending = False
+        for card in list(self.cards.values()):
+            if card.entry["type"] != "image" or getattr(card, "image_item", None) is None:
+                continue
+            current = getattr(card, "tier", BASE_TIER)
+            visible = card.sceneBoundingRect().intersects(area)
+            wanted = self.wanted_tier(card, visible)
+            rank = lambda tier: 1 << 60 if tier is None else tier
+            if rank(wanted) > rank(current) or (rank(wanted) * 3 < rank(current)) or (not visible and wanted != current):
+                if changed >= limit:
+                    pending = True
+                    continue
+                self.apply_tier(card, wanted)
+                changed += 1
+        used = {(card.entry["asset"], getattr(card, "tier", BASE_TIER) or 0) for card in self.cards.values()
+                if card.entry["type"] == "image"}
+        for key in [key for key in self.cache if key not in used and key[1] not in (BASE_TIER, LOPA_TIER)]:
+            del self.cache[key]
+        if pending:
+            QTimer.singleShot(50, self.refresh_tiers)
+
+    def watch_view(self):
+        view = self.view
+        state = (tuple(view.viewportTransform().toAffine() if hasattr(view.viewportTransform(), "toAffine") else
+                       (view.viewportTransform().m11(), view.viewportTransform().dx(), view.viewportTransform().dy())),
+                 len(self.cards))
+        if state != getattr(self, "_tier_state", None):
+            self._tier_state = state
+            self.tier_timer.start()
 
     @staticmethod
     def drawing_pen(stroke):
@@ -3504,18 +3619,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 if self.model["lopa"] != card.entry["id"]:
                     self.model["lopa_locked"] = False
                 self.model["lopa"] = card.entry["id"]
-                key = (card.entry["asset"], 3600)
-                if key not in self.cache:
-                    asset = self.model["assets"].get(card.entry["asset"], {})
-                    image, w, h, _ = read_asset(asset.get("data"), key[1])
-                    if image is not None and not image.isNull():
-                        pixmap = QPixmap.fromImage(image)
-                        self.cache[key] = pixmap
-                        child = getattr(card, "image_item", None)
-                        if child is not None:
-                            child.setPixmap(pixmap)
-                            child.setTransform(QTransform.fromScale(w / pixmap.width(), h / pixmap.height())
-                                               * QTransform(*card.entry["image_matrix"]))
+                self.apply_tier(card, LOPA_TIER)
                 self.apply_lopa_layer()
                 self.set_mode("")
                 self.record_edit(before, tr("Призначити LOPA"))
@@ -3711,17 +3815,9 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         if files and self.add_images(files, center):
             return
         if mime.hasImage() or any(fmt.startswith("image/") for fmt in mime.formats()):
-            image = clipboard.image()
-            if not image.isNull():
-                buffer = QBuffer()
-                buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-                if image.save(buffer, "PNG"):
-                    self.add_image_data([(tr("Фото з буфера обміну"), "", bytes(buffer.data()))], 1, center)
-                    return
-            for fmt in (item for item in mime.formats() if item.startswith("image/")):
-                data = bytes(mime.data(fmt))
-                if self.add_image_data([(tr("Фото з буфера обміну"), "", data)], 1, center):
-                    return
+            data = clipboard_image_bytes(mime, clipboard.image)
+            if data and self.add_image_data([(tr("Фото з буфера обміну"), "", data)], 1, center):
+                return
         if self.drop_mime(mime, center):
             return
         self.statusBar().showMessage(tr("У буфері обміну немає зображення."), 4000)
@@ -3739,7 +3835,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 continue
             ident = uuid.uuid4().hex
             self.model["assets"][ident] = {"data": data, "w": w, "h": h, "source": source, "format": format_}
-            self.cache[(ident, 840)] = QPixmap.fromImage(image)
+            self.cache[(ident, BASE_TIER)] = QPixmap.fromImage(image)
             factor = 260 / (max(w, h) * scale)
             x = center.x() + (added % 3 - (min(total, 3) - 1) / 2) * 282 / scale
             y = center.y() + (added // 3) * 282 / scale
@@ -3855,7 +3951,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
 
     def preview(self, card):
         asset = self.model["assets"].get(card.entry.get("asset"), {})
-        image, *_ = read_asset(asset.get("data"), 4400)
+        image, *_ = read_asset(asset.get("data"), None)
         if image is None or image.isNull():
             return
         box = QDialog(self)
@@ -3881,6 +3977,7 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ClearRef.ClearRef")
         except Exception:
             pass
+    QImageReader.setAllocationLimit(0)
     app = QApplication(sys.argv)
     app.setApplicationName("ClearRef")
     app.setApplicationDisplayName("ClearRef")

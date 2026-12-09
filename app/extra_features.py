@@ -20,7 +20,7 @@ import theme
 
 
 HOTKEY_ID = 0xC1EA
-MAX_DOWNLOAD = 150 * 1024 * 1024
+MAX_DOWNLOAD = 1024 * 1024 * 1024
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif", ".jfif")
 
 
@@ -270,17 +270,13 @@ class ExtraFeatures:
     def drop_mime(self, mime, center):
         """Handle images that are not local files: browser drags and clipboard content."""
         if mime.hasImage():
-            image = mime.imageData()
-            if image is not None and not image.isNull():
-                from PySide6.QtCore import QBuffer, QIODevice
-                buffer = QBuffer()
-                buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-                if image.save(buffer, "PNG"):
-                    urls = remote_urls(mime)
-                    name = Path(urllib.parse.urlparse(urls[0]).path).name if urls else ""
-                    if self.add_image_data([(name or tr("Зображення з браузера"), urls[0] if urls else "",
-                                             bytes(buffer.data()))], 1, center):
-                        return True
+            from board import clipboard_image_bytes
+            data = clipboard_image_bytes(mime, mime.imageData)
+            if data:
+                urls = remote_urls(mime)
+                name = Path(urllib.parse.urlparse(urls[0]).path).name if urls else ""
+                if self.add_image_data([(name or tr("Зображення з браузера"), urls[0] if urls else "", data)], 1, center):
+                    return True
         urls = remote_urls(mime)
         if urls:
             self.download_images(urls, center)

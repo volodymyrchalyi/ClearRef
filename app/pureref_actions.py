@@ -150,8 +150,7 @@ class PureRefActions:
         self.record_edit(before, tr("Скинути трансформацію"))
 
     def base_pixmap(self, card):
-        key = (card.entry["asset"], 3600 if card.entry["id"] == self.model.get("lopa") else 840)
-        return self.cache.get(key)
+        return self.tier_pixmap(card.entry["asset"], getattr(card, "tier", 840))
 
     def refresh_card_state(self, card):
         """Bring a card's look in line with its entry: layer, lock and grayscale."""
