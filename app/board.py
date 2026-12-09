@@ -4005,6 +4005,11 @@ def main():
     app.setStyle(theme.PureRefStyle())
     app.setPalette(theme.palette())
     app.setStyleSheet(theme.STYLESHEET)
+    try:
+        import file_assoc
+        file_assoc.register()
+    except Exception:
+        pass
     window = BoardWindow()
     window.show()
     if len(sys.argv) > 1:
