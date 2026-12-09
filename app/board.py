@@ -614,7 +614,7 @@ class BoardView(QGraphicsView):
         step = self.grid_step()
         xs = range(math.floor(rect.left() / step) * step, math.ceil(rect.right() / step) * step + 1, step)
         ys = range(math.floor(rect.top() / step) * step, math.ceil(rect.bottom() / step) * step + 1, step)
-        pen = QPen(QColor(theme.GRID_LINE if style == "lines" else theme.GRID_DOT), 1 if style == "lines" else 1.5)
+        pen = QPen(QColor(theme.GRID_LINE if style == "lines" else theme.GRID_DOT), 1 if style == "lines" else 3)
         pen.setCosmetic(True)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -2694,8 +2694,10 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         body.addRect(QRectF(-half, -half, half * 2, half * 2))
         rotation = QTransform().rotate(math.degrees(math.atan2(axis.y(), axis.x())))
         body = (rotation * QTransform.fromTranslate(start.x(), start.y())).map(body)
+        # The rays meet at the middle of the body's front edge, not inside the square.
+        apex = start + (axis / length * half if length else QPointF())
         fan = QPainterPath(end - side)
-        fan.lineTo(start)
+        fan.lineTo(apex)
         fan.lineTo(end + side)
         return fan, body
 

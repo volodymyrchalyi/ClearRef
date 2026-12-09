@@ -15,7 +15,7 @@ TEXT = "#e0e0e0"
 TEXT_DIM = "#5f5f5f"
 ARROW = "#9a9a9a"
 ICON = "#cfcfcf"
-GRID_DOT = "#333333"
+GRID_DOT = "#5a5a5a"
 GRID_LINE = "#262626"
 STATUS = "#212121"
 
