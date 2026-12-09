@@ -26,6 +26,7 @@ from i18n import tr, set_language, current_language
 from pur_import import IDENTITY, read_pur
 from pureref_actions import PureRefActions
 import updater
+import theme
 
 
 ITEM = QGraphicsItem.GraphicsItemFlag
@@ -36,7 +37,7 @@ FRAME_MARGIN = 7
 BELOW = -2_000_000_000
 LINK_Z = -1_000_000_000
 PIN_Z = 2_000_000_000
-GRID_DEFAULTS = {"style": "none", "step": 100, "snap": False}
+GRID_DEFAULTS = {"style": "dots", "step": 16, "snap": False}
 
 
 def new_project():
@@ -602,7 +603,7 @@ class BoardView(QGraphicsView):
         step = self.grid_step()
         xs = range(math.floor(rect.left() / step) * step, math.ceil(rect.right() / step) * step + 1, step)
         ys = range(math.floor(rect.top() / step) * step, math.ceil(rect.bottom() / step) * step + 1, step)
-        pen = QPen(QColor("#333842" if style == "lines" else "#4b5460"), 1 if style == "lines" else 2)
+        pen = QPen(QColor(theme.GRID_LINE if style == "lines" else theme.GRID_DOT), 1 if style == "lines" else 1.5)
         pen.setCosmetic(True)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -901,7 +902,7 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.wheel_burst.setSingleShot(True)
         self.wheel_burst.setInterval(275)
         self.scene = QGraphicsScene(self)
-        self.scene.setBackgroundBrush(QColor("#1b1d22"))
+        self.scene.setBackgroundBrush(QColor(theme.CANVAS))
         self.view = BoardView(self)
         self.setCentralWidget(self.view)
         for scrollbar in (self.view.horizontalScrollBar(), self.view.verticalScrollBar()):
@@ -998,11 +999,12 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.make_pureref_actions()
         self.make_title_strip()
         self.setup_updates()
+        self.assign_icons()
         self.window_grips = [WindowGrip(self, x, y) for y in (-1, 0, 1) for x in (-1, 0, 1) if x or y]
         self.make_draw_palette()
         self.make_callout_palette()
         self.refresh_photo_actions()
-        self.statusBar().setStyleSheet("QStatusBar {background:#272b33; color:#d5dde6; padding:3px 6px;}")
+        self.statusBar().setStyleSheet("QStatusBar {background:#212121; color:#9a9a9a; padding:3px 6px;}")
         self.reset_scene()
         self.update_title()
         self.statusBar().showMessage(tr("Відкрий .pur або перетягни файл у вікно. Правий клік — меню. Правий перетяг — вікно. Середня кнопка — панорама. Коліщатко — зум."))
@@ -1050,6 +1052,43 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.help_action = self.action("Довідка", self.show_help, "Ctrl+H")
         self.restart_action = self.action("Перезапустити ClearRef", self.request_restart)
 
+    def assign_icons(self):
+        pairs = {
+            "help_action": "help", "undo_action": "undo", "redo_action": "redo", "copy_action": "copy",
+            "paste_action": "paste", "note_action": "note", "draw_action": "draw", "new_action": "new",
+            "close_action": "close", "open_action": "open", "save_action": "save", "save_as_action": "save",
+            "add_action": "import", "recent_action": "recent", "export_scene_action": "export",
+            "export_selection_action": "export", "export_images_action": "export",
+            "export_all_images_action": "export", "fit_action": "fit", "focus_items_action": "focus",
+            "zoom_in_action": "zoom_in", "zoom_out_action": "zoom_out", "zoom_reset_action": "zoom_in",
+            "previous_view_action": "reset", "next_image_action": "next", "previous_image_action": "previous",
+            "grid_action": "grid", "select_action": "select", "delete_action": "delete",
+            "escape_action": "escape", "selection_mode_action": "mode", "ruler_action": "ruler",
+            "lopa_action": "target", "lock_action": "lock", "link_action": "link", "callout_action": "callout",
+            "color_action": "palette", "focus_action": "focus", "stay_on_top_action": "pin",
+            "opacity_up": "opacity", "opacity_down": "opacity", "minimize_action": "minimize",
+            "maximize_action": "maximize", "stack_action": "stack", "front_action": "front",
+            "back_action": "back", "reset_transform_action": "reset", "grayscale_action": "grayscale",
+            "locked_action": "lock", "flip_x_action": "flip_h", "flip_y_action": "flip_v",
+            "restart_action": "restart",
+        }
+        for attribute, name in pairs.items():
+            action = getattr(self, attribute, None)
+            if action is not None:
+                action.setIcon(theme.icon(name))
+                action.setIconVisibleInMenu(True)
+        for action in self.normalize_actions:
+            action.setIcon(theme.icon("normalize"))
+        for action in self.arrange_actions:
+            action.setIcon(theme.icon("arrange"))
+        for action in self.align_actions.values():
+            action.setIcon(theme.icon("align"))
+
+    @staticmethod
+    def submenu(parent, title, icon_name):
+        child = parent.addMenu(theme.icon(icon_name), tr(title))
+        return child
+
     def show_commands(self, pixel, global_pos):
         if self.loading:
             return
@@ -1074,91 +1113,75 @@ class BoardWindow(PureRefActions, QMainWindow):
             menu.addSeparator()
         selected = bool(self.selected_photos())
         any_selected = bool(self.selected_cards())
+        images_selected = bool(self.selected_cards(("image",)))
 
-        # --- File (as in PureRef: scene commands on top) ---
-        menu.addActions([self.new_action, self.open_action])
-        recent_menu = menu.addMenu(tr("Нещодавні"))
-        recent = [path for path in self.recent_boards() if Path(path).is_file()]
-        for path in recent[:10]:
-            recent_menu.addAction(Path(path).name, lambda value=path: self.open_path(value)).setToolTip(path)
-        recent_menu.setEnabled(bool(recent))
-        menu.addActions([self.save_action, self.save_as_action])
-        import_menu = menu.addMenu(tr("Імпорт"))
-        import_menu.addActions([self.add_action, self.paste_action])
-        export = menu.addMenu(tr("Експорт"))
-        export.addActions([self.export_scene_action, self.export_selection_action])
-        export.addSeparator()
-        export.addActions([self.export_images_action, self.export_all_images_action])
-        self.export_selection_action.setEnabled(any_selected)
-        self.export_images_action.setEnabled(bool(self.selected_cards(("image",))))
-        exportable = card if card is not None and card.entry["type"] == "image" else None
-        if exportable is None and len(self.selected_photos()) == 1:
-            exportable = self.selected_photos()[0]
-        if exportable is not None:
-            export.addAction(tr("Зберегти фото з розміткою як PNG…"),
-                             lambda: self.export_annotated_photo(exportable))
+        # Block 1: help, hierarchy (ClearRef links), settings
+        menu.addAction(self.help_action)
+        links = self.submenu(menu, "Ієрархія: LOPA і зв’язки", "hierarchy")
+        links.addActions([self.lopa_action, self.lock_action, self.focus_action])
+        links.addSeparator()
+        links.addActions([self.link_action, self.callout_action, self.color_action])
+        links.addSeparator()
+        links.addAction(theme.icon("delete"), tr("Видалити виділені зв’язки"), self.delete_links)
+        settings = self.submenu(menu, "Налаштування", "settings")
+        language = self.submenu(settings, "Мова", "language")
+        for code, name in (("uk", "Українська"), ("en", "English")):
+            item = language.addAction(name)
+            item.setCheckable(True)
+            item.setChecked(current_language() == code)
+            item.triggered.connect(lambda checked=False, value=code: self.choose_language(value))
+        settings.addAction(theme.icon("font"), tr("Розмір шрифту інтерфейсу…"), self.choose_interface_font_size)
+        recovery = self.submenu(settings, "Автозбереження", "autosave")
+        automatic = recovery.addAction(tr("Автоматично зберігати копію"))
+        automatic.setCheckable(True)
+        automatic.setChecked(self.recovery_enabled())
+        automatic.toggled.connect(self.enable_recovery)
+        recovery.addAction(theme.icon("open"), tr("Відкрити копію…"), self.open_recovery)
+        recovery.addAction(theme.icon("open"), tr("Відкрити папку копій"), self.open_recovery_folder)
+        settings.addSeparator()
+        settings.addAction(self.restart_action)
+        settings.addAction(tr("Версія {version}", version=updater.VERSION)).setEnabled(False)
         menu.addSeparator()
 
-        # --- Edit ---
-        edit = menu.addMenu(tr("Правка"))
-        edit.addActions([self.undo_action, self.redo_action])
-        edit.addSeparator()
-        edit.addActions([self.copy_action, self.paste_action, self.delete_action])
-        edit.addSeparator()
-        edit.addActions([self.select_action, self.escape_action])
+        # Block 2: history
+        menu.addActions([self.undo_action, self.redo_action])
+        menu.addSeparator()
 
-        # --- Images ---
-        photos = menu.addMenu(tr("Зображення"))
-        normalize = photos.addMenu(tr("Нормалізувати"))
-        normalize.addActions(self.normalize_actions)
-        normalize.setEnabled(len(self.selected_photos()) >= 2)
-        arrange = photos.addMenu(tr("Розкласти"))
-        arrange.addActions(self.arrange_actions)
-        arrange.addSeparator()
-        arrange.addAction(self.stack_action)
-        align = photos.addMenu(tr("Вирівняти"))
-        align.addActions(list(self.align_actions.values()))
-        align.setEnabled(len(self.selected_photos()) >= 2)
-        photos.addSeparator()
-        photos.addActions([self.front_action, self.back_action])
-        photos.addSeparator()
-        photos.addAction(self.reset_transform_action)
-        photos.addAction(tr("Масштабувати…"), self.resize_photos).setEnabled(selected)
-        photos.addAction(tr("Повернути…"), self.rotate_photos).setEnabled(selected)
-        photos.addActions([self.flip_x_action, self.flip_y_action])
-        photos.addSeparator()
-        photos.addActions([self.grayscale_action, self.locked_action])
-        for action in (self.reset_transform_action, self.flip_x_action, self.flip_y_action):
-            action.setEnabled(selected)
-        self.grayscale_action.setEnabled(bool(self.selected_cards(("image",))))
-        for action in (self.front_action, self.back_action, self.locked_action):
-            action.setEnabled(any_selected)
+        # Block 3: clipboard and quick creation
+        menu.addActions([self.copy_action, self.paste_action, self.note_action, self.draw_action])
+        menu.addSeparator()
 
-        # --- Modes (note, draw, ruler) ---
-        modes = menu.addMenu(tr("Режим"))
+        # Block 4: mode, window, canvas, images
+        modes = self.submenu(menu, "Режим", "mode")
         modes.addActions([self.selection_mode_action, self.note_action, self.draw_action, self.ruler_action])
         if card is not None and card.entry.get("camera"):
-            modes.addAction(tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
+            modes.addSeparator()
+            modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
         callout = self.callout_at(pixel, self.card_at(pixel))
         if callout is not None:
-            modes.addAction(tr("Зв’язок від позначки"), lambda: self.start_callout(callout))
+            modes.addAction(theme.icon("link"), tr("Зв’язок від позначки"), lambda: self.start_callout(callout))
+        if self.mode:
+            modes.addSeparator()
+            modes.addAction(self.escape_action)
 
-        # --- ClearRef extras: LOPA, links, callouts ---
-        links = menu.addMenu(tr("LOPA і зв’язки"))
-        links.addActions([self.lopa_action, self.lock_action, self.link_action, self.callout_action,
-                          self.color_action, self.focus_action])
-        links.addAction(tr("Видалити виділені зв’язки"), self.delete_links)
-        menu.addSeparator()
+        window = self.submenu(menu, "Вікно", "window")
+        window.addAction(self.stay_on_top_action)
+        window.addSeparator()
+        window.addAction(theme.icon("opacity"), tr("Непрозорість…"), self.choose_opacity)
+        window.addActions([self.opacity_up, self.opacity_down])
+        window.addSeparator()
+        window.addActions([self.minimize_action, self.maximize_action])
 
-        # --- View ---
-        view = menu.addMenu(tr("Вигляд"))
-        view.addActions([self.fit_action, self.focus_items_action, self.previous_image_action,
-                         self.next_image_action])
-        view.addSeparator()
-        view.addActions([self.zoom_in_action, self.zoom_out_action, self.zoom_reset_action,
-                         self.previous_view_action])
-        grid = view.addMenu(tr("Сітка"))
+        canvas = self.submenu(menu, "Полотно", "canvas")
+        canvas.addActions([self.fit_action, self.focus_items_action, self.previous_image_action,
+                           self.next_image_action])
+        canvas.addSeparator()
+        canvas.addActions([self.zoom_in_action, self.zoom_out_action, self.zoom_reset_action,
+                           self.previous_view_action])
+        canvas.addSeparator()
+        grid = self.submenu(canvas, "Сітка", "grid")
         grid.addAction(self.grid_action)
+        grid.addSeparator()
         for title, style in ((tr("Вимкнено"), "none"), (tr("Лінії"), "lines"), (tr("Точки"), "dots")):
             action = grid.addAction(title)
             action.setCheckable(True)
@@ -1170,37 +1193,64 @@ class BoardWindow(PureRefActions, QMainWindow):
         snap.setCheckable(True)
         snap.setChecked(self.grid["snap"])
         snap.toggled.connect(lambda checked: self.set_grid(snap=checked))
+        canvas.addSeparator()
+        canvas.addActions([self.select_action, self.delete_action])
 
-        # --- Window ---
-        window = menu.addMenu(tr("Вікно"))
-        window.addAction(self.stay_on_top_action)
-        window.addSeparator()
-        window.addAction(tr("Непрозорість…"), self.choose_opacity)
-        window.addActions([self.opacity_up, self.opacity_down])
-        window.addSeparator()
-        window.addActions([self.minimize_action, self.maximize_action])
-
-        # --- Settings ---
-        settings = menu.addMenu(tr("Налаштування"))
-        language = settings.addMenu(tr("Мова"))
-        for code, name in (("uk", "Українська"), ("en", "English")):
-            item = language.addAction(name)
-            item.setCheckable(True)
-            item.setChecked(current_language() == code)
-            item.triggered.connect(lambda checked=False, value=code: self.choose_language(value))
-        settings.addAction(tr("Розмір шрифту інтерфейсу…"), self.choose_interface_font_size)
-        recovery = settings.addMenu(tr("Автозбереження"))
-        automatic = recovery.addAction(tr("Автоматично зберігати копію"))
-        automatic.setCheckable(True)
-        automatic.setChecked(self.recovery_enabled())
-        automatic.toggled.connect(self.enable_recovery)
-        recovery.addAction(tr("Відкрити копію…"), self.open_recovery)
-        recovery.addAction(tr("Відкрити папку копій"), self.open_recovery_folder)
-        settings.addSeparator()
-        settings.addAction(self.restart_action)
-        settings.addAction(tr("Версія {version}", version=updater.VERSION)).setEnabled(False)
-        menu.addAction(self.help_action)
+        photos = self.submenu(menu, "Зображення", "images")
+        normalize = self.submenu(photos, "Нормалізувати", "normalize")
+        normalize.addActions(self.normalize_actions)
+        normalize.setEnabled(len(self.selected_photos()) >= 2)
+        arrange = self.submenu(photos, "Розкласти", "arrange")
+        arrange.addActions(self.arrange_actions)
+        arrange.addSeparator()
+        arrange.addAction(self.stack_action)
+        align = self.submenu(photos, "Вирівняти", "align")
+        align.addActions(list(self.align_actions.values()))
+        align.setEnabled(len(self.selected_photos()) >= 2)
+        photos.addSeparator()
+        photos.addActions([self.front_action, self.back_action])
+        photos.addSeparator()
+        photos.addAction(self.reset_transform_action)
+        photos.addAction(theme.icon("scale"), tr("Масштабувати…"), self.resize_photos).setEnabled(selected)
+        photos.addAction(theme.icon("rotate"), tr("Повернути…"), self.rotate_photos).setEnabled(selected)
+        photos.addActions([self.flip_x_action, self.flip_y_action])
+        photos.addSeparator()
+        photos.addActions([self.grayscale_action, self.locked_action])
+        for action in (self.reset_transform_action, self.flip_x_action, self.flip_y_action):
+            action.setEnabled(selected)
+        self.grayscale_action.setEnabled(images_selected)
+        for action in (self.front_action, self.back_action, self.locked_action):
+            action.setEnabled(any_selected)
         menu.addSeparator()
+
+        # Block 5: files (save / open / new scene)
+        save = self.submenu(menu, "Зберегти", "save")
+        save.addActions([self.save_action, self.save_as_action])
+        save.addSeparator()
+        save.addActions([self.export_scene_action, self.export_selection_action])
+        save.addActions([self.export_images_action, self.export_all_images_action])
+        self.export_selection_action.setEnabled(any_selected)
+        self.export_images_action.setEnabled(images_selected)
+        exportable = card if card is not None and card.entry["type"] == "image" else None
+        if exportable is None and len(self.selected_photos()) == 1:
+            exportable = self.selected_photos()[0]
+        if exportable is not None:
+            save.addAction(theme.icon("export"), tr("Зберегти фото з розміткою як PNG…"),
+                           lambda: self.export_annotated_photo(exportable))
+        opening = self.submenu(menu, "Відкрити", "open")
+        opening.addActions([self.open_action, self.recent_action])
+        recent = [path for path in self.recent_boards() if Path(path).is_file()]
+        if recent:
+            opening.addSeparator()
+            for path in recent[:10]:
+                opening.addAction(theme.icon("recent"), Path(path).name,
+                                  lambda value=path: self.open_path(value)).setToolTip(path)
+        opening.addSeparator()
+        opening.addActions([self.add_action, self.paste_action])
+        menu.addAction(self.new_action)
+        menu.addSeparator()
+
+        # Block 6: close
         menu.addAction(self.close_action)
         menu.exec(global_pos)
         menu.deleteLater()
@@ -1348,9 +1398,17 @@ class BoardWindow(PureRefActions, QMainWindow):
     def make_title_strip(self):
         self.title_strip = WindowTitleStrip(self)
         self.title_strip.setObjectName("titleStrip")
-        self.title_strip.setStyleSheet("""#titleStrip {background:#282e36;border-bottom:1px solid #48515d;}
-            QPushButton {border:0;padding:4px 10px;color:#edf3fa;}
-            QPushButton:hover {background:#444e5b;} QLabel {color:#edf3fa;}""")
+        self.title_strip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.title_strip.setStyleSheet("""#titleStrip {background:#222222;}
+            QPushButton {border:0;border-radius:4px;padding:5px;background:transparent;}
+            QPushButton:hover {background:#333333;} QPushButton:checked {background:#333333;}
+            QPushButton#closeButton:hover {background:#c42b1c;}
+            QLabel {color:#8a8a8a;}
+            QSlider::groove:horizontal {height:8px;background:#181818;border-radius:4px;}
+            QSlider::sub-page:horizontal {background:#181818;border-radius:4px;}
+            QSlider::add-page:horizontal {background:#181818;border-radius:4px;}
+            QSlider::handle:horizontal {background:#333333;width:16px;height:16px;margin:-4px 0;border-radius:8px;}
+            QSlider::handle:horizontal:hover {background:#4a4a4a;}""")
         layout = QHBoxLayout(self.title_strip)
         layout.setContentsMargins(12, 2, 3, 2)
         self.title_label = QLabel(self.windowTitle())
@@ -1358,12 +1416,12 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.windowTitleChanged.connect(self.title_label.setText)
         layout.addWidget(self.title_label, 1)
         self.opacity_label = QLabel(tr("Непрозорість"))
-        self.opacity_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        layout.addWidget(self.opacity_label)
+        self.opacity_label.hide()
         self.title_buttons = {}
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.opacity_slider.setRange(20, 100)
-        self.opacity_slider.setFixedWidth(95)
+        self.opacity_slider.setFixedWidth(80)
+        self.opacity_slider.setFixedHeight(20)
         try:
             opacity = float(self.settings.value("opacity", 1.0))
         except (TypeError, ValueError):
@@ -1371,15 +1429,29 @@ class BoardWindow(PureRefActions, QMainWindow):
         self.show_opacity(opacity)
         self.opacity_slider.valueChanged.connect(lambda value: self.show_opacity(value / 100))
         self.opacity_slider.sliderReleased.connect(self.store_opacity)
+        self.opacity_slider.setToolTip(tr("Непрозорість"))
         layout.addWidget(self.opacity_slider)
-        for label, tooltip, command in (
-            ("−", "Згорнути", self.showMinimized), ("□", "Розгорнути / відновити", self.toggle_maximized),
-            ("×", "Закрити", self.close),
+        layout.addSpacing(10)
+        for icon_name, tooltip, command in (
+            ("pin", "Поверх усіх вікон", None), ("minimize", "Згорнути", self.showMinimized),
+            ("maximize", "Розгорнути / відновити", self.toggle_maximized), ("close", "Закрити", self.close),
         ):
-            button = QPushButton(label)
+            button = QPushButton()
+            button.setIcon(theme.icon(icon_name, "#ffffff"))
+            button.setIconSize(QSize(16, 16))
+            button.setFixedSize(28, 28)
             button.setToolTip(tr(tooltip))
+            if icon_name == "close":
+                button.setObjectName("closeButton")
             self.title_buttons[tooltip] = button
-            button.clicked.connect(command)
+            if command is None:
+                button.setCheckable(True)
+                button.setChecked(self.stay_on_top_action.isChecked())
+                button.toggled.connect(lambda checked: self.stay_on_top_action.isChecked() != checked
+                                       and self.stay_on_top_action.trigger())
+                self.stay_on_top_action.toggled.connect(button.setChecked)
+            else:
+                button.clicked.connect(command)
             layout.addWidget(button)
         self.title_strip.hide()
         self.title_timer = QTimer(self)
@@ -3627,18 +3699,19 @@ class BoardWindow(PureRefActions, QMainWindow):
 
 
 def main():
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ClearRef.ClearRef")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName("ClearRef")
     app.setApplicationDisplayName("ClearRef")
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "ClearRef.ico")))
-    app.setStyle("Fusion")
-    palette = QPalette()
-    for key, color in {"Window": "#272b33", "WindowText": "#eff1f5", "Base": "#1b1d22",
-                       "AlternateBase": "#30343d", "Text": "#eff1f5", "Button": "#323742",
-                       "ButtonText": "#eff1f5", "Highlight": "#317e68",
-                       "HighlightedText": "#ffffff"}.items():
-        palette.setColor(getattr(QPalette.ColorRole, key), QColor(color))
-    app.setPalette(palette)
+    app.setStyle(theme.PureRefStyle())
+    app.setPalette(theme.palette())
+    app.setStyleSheet(theme.STYLESHEET)
     window = BoardWindow()
     window.show()
     if len(sys.argv) > 1:
