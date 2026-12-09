@@ -11,7 +11,7 @@ import uuid
 from copy import deepcopy
 
 from PySide6.QtCore import QMimeData, QPointF, QRectF
-from PySide6.QtGui import QCursor, QTransform
+from PySide6.QtGui import QCursor, QImage, QPainter, QTransform
 from PySide6.QtWidgets import QApplication
 
 from i18n import tr
@@ -89,20 +89,61 @@ class ClipboardItems:
         center = bounds.center() if not bounds.isNull() else QPointF()
         payload = json.dumps({"version": 1, "center": [center.x(), center.y()], "items": items,
                               "assets": assets}, ensure_ascii=False)
-        if len(payload) > MAX_CLIPBOARD_BYTES:
+        mime = QMimeData()
+        if len(payload) <= MAX_CLIPBOARD_BYTES:
+            mime.setData(MIME, payload.encode("utf-8"))
+        bitmap = self.clipboard_bitmap(cards)
+        if bitmap is not None:
+            from PySide6.QtCore import QBuffer, QIODevice
+            png = QBuffer()
+            png.open(QIODevice.OpenModeFlag.WriteOnly)
+            if bitmap.save(png, "PNG"):
+                mime.setData("image/png", png.data())
+            mime.setImageData(bitmap)
+        if not mime.formats():
             self.statusBar().showMessage(tr("Виділене завелике для копіювання."), 5000)
             return
-        mime = QMimeData()
-        mime.setData(MIME, payload.encode("utf-8"))
-        photos = [card for card in cards if card.entry["type"] == "image"]
-        if len(cards) == 1 and photos:
-            from board import read_asset
-            asset = self.model["assets"].get(photos[0].entry["asset"], {})
-            image, *_ = read_asset(asset.get("data"), max(asset.get("w") or 1, asset.get("h") or 1))
-            if image is not None and not image.isNull():
-                mime.setImageData(image)
         QApplication.clipboard().setMimeData(mime)
         self.statusBar().showMessage(tr("Скопійовано об’єктів: {count}", count=len(cards)), 3000)
+
+    def clipboard_bitmap(self, cards):
+        """Real picture for other programs (Photoshop etc.): one photo as its full-size original,
+        anything else as a rendering of the selection."""
+        from board import read_asset
+        photos = [card for card in cards if card.entry["type"] == "image"]
+        if len(photos) == 1:
+            asset = self.model["assets"].get(photos[0].entry["asset"], {})
+            image, *_ = read_asset(asset.get("data"), None)
+            if image is not None and not image.isNull():
+                return image.convertToFormat(QImage.Format.Format_ARGB32)
+        top = [card for card in cards if card.parentItem() is None]
+        bounds = QRectF()
+        for card in top:
+            bounds = bounds.united(card.sceneBoundingRect())
+        if bounds.isEmpty():
+            return None
+        scale = min(1.0, 8000 / max(bounds.width(), bounds.height()))
+        image = QImage(max(1, int(bounds.width() * scale)), max(1, int(bounds.height() * scale)),
+                       QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        hidden = [card for card in self.cards.values()
+                  if card not in cards and card.isVisible() and card.parentItem() is None]
+        selection = self.scene.selectedItems()
+        guide_visible = self.guide.isVisible()
+        for card in hidden:
+            card.hide()
+        self.scene.clearSelection()
+        self.guide.hide()
+        painter = QPainter(image)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        self.scene.render(painter, QRectF(image.rect()), bounds)
+        painter.end()
+        for card in hidden:
+            card.show()
+        self.guide.setVisible(guide_visible)
+        for item in selection:
+            item.setSelected(True)
+        return image
 
     # ------------------------------------------------------------------ paste
     def paste_items(self, mime):
