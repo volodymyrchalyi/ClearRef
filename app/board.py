@@ -1134,6 +1134,23 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
         any_selected = bool(self.selected_cards())
         images_selected = bool(self.selected_cards(("image",)))
 
+        # Block 0: saving, always first
+        menu.addActions([self.save_action, self.save_as_action])
+        export = self.submenu(menu, "Експорт", "export")
+        export.addActions([self.export_scene_action, self.export_selection_action])
+        export.addSeparator()
+        export.addActions([self.export_images_action, self.export_all_images_action])
+        self.export_selection_action.setEnabled(any_selected)
+        self.export_images_action.setEnabled(images_selected)
+        exportable = card if card is not None and card.entry["type"] == "image" else None
+        if exportable is None and len(self.selected_photos()) == 1:
+            exportable = self.selected_photos()[0]
+        if exportable is not None:
+            export.addSeparator()
+            export.addAction(theme.icon("export"), tr("Зберегти фото з розміткою як PNG…"),
+                             lambda: self.export_annotated_photo(exportable))
+        menu.addSeparator()
+
         # Block 1: help, hierarchy (ClearRef links), settings
         menu.addAction(self.help_action)
         links = self.submenu(menu, "Ієрархія: LOPA і зв’язки", "hierarchy")
@@ -1246,20 +1263,7 @@ class BoardWindow(ExtraFeatures, PureRefActions, QMainWindow):
             action.setEnabled(any_selected)
         menu.addSeparator()
 
-        # Block 5: files (save / open / new scene)
-        save = self.submenu(menu, "Зберегти", "save")
-        save.addActions([self.save_action, self.save_as_action])
-        save.addSeparator()
-        save.addActions([self.export_scene_action, self.export_selection_action])
-        save.addActions([self.export_images_action, self.export_all_images_action])
-        self.export_selection_action.setEnabled(any_selected)
-        self.export_images_action.setEnabled(images_selected)
-        exportable = card if card is not None and card.entry["type"] == "image" else None
-        if exportable is None and len(self.selected_photos()) == 1:
-            exportable = self.selected_photos()[0]
-        if exportable is not None:
-            save.addAction(theme.icon("export"), tr("Зберегти фото з розміткою як PNG…"),
-                           lambda: self.export_annotated_photo(exportable))
+        # Block 5: open / new scene
         opening = self.submenu(menu, "Відкрити", "open")
         opening.addActions([self.open_action, self.recent_action])
         recent = [path for path in self.recent_boards() if Path(path).is_file()]
