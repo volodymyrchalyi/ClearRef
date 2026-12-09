@@ -497,8 +497,18 @@ class BoardView(QGraphicsView):
             if moved or offset.manhattanLength() >= QApplication.startDragDistance():
                 if translucent:
                     self.board.show_opacity(opacity + offset.x() / 400)
-                elif not self.board.isMaximized():
-                    self.board.move(origin + offset)
+                else:
+                    board = self.board
+                    if board.isMaximized():
+                        # un-maximize like a title-bar drag: keep the cursor at the same relative spot
+                        fraction = (start.x() - board.x()) / max(1, board.width())
+                        grab_y = max(10, min(start.y() - board.y(), 60))
+                        size = board.normalGeometry().size()
+                        board.showNormal()
+                        if size.isValid():
+                            board.resize(size)
+                        origin = start - QPoint(round(board.width() * fraction), grab_y)
+                    board.move(origin + offset)
                 self.right_drag = (start, origin, opacity, translucent, True)
             return
         if self.opacity_drag is not None:
