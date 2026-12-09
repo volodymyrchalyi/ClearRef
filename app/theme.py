@@ -1,8 +1,7 @@
 """PureRef-like look for ClearRef: colours, rounded dark menus with icons, line icons."""
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QImageReader, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QProxyStyle, QStyle, QStyleFactory, QStyleOptionMenuItem
 
 
@@ -95,15 +94,18 @@ def icon(name, color=ICON):
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
                f'stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
                f'{body.replace("#cfcfcf", color)}</svg>')
-        renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+        data = QByteArray(svg.encode("utf-8"))
+        # Rendered through Qt's SVG image plugin (imageformats/qsvg), so no QtSvg Python module is needed.
         for size in (16, 20, 24, 32, 48):
             for ratio in (1, 2):
-                pixmap = QPixmap(size * ratio, size * ratio)
-                pixmap.fill(Qt.GlobalColor.transparent)
-                painter = QPainter(pixmap)
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                renderer.render(painter)
-                painter.end()
+                buffer = QBuffer(data)
+                buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+                reader = QImageReader(buffer, QByteArray(b"svg"))
+                reader.setScaledSize(QSize(size * ratio, size * ratio))
+                image = reader.read()
+                if image.isNull():
+                    continue
+                pixmap = QPixmap.fromImage(image)
                 pixmap.setDevicePixelRatio(ratio)
                 result.addPixmap(pixmap)
     _cache[key] = result

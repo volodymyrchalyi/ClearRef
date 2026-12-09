@@ -31,12 +31,15 @@ class HotkeyFilter(QAbstractNativeEventFilter):
         self.callback = callback
 
     def nativeEventFilter(self, event_type, message):
-        if os.name == "nt" and event_type in (b"windows_generic_MSG", "windows_generic_MSG"):
-            import ctypes.wintypes
-            msg = ctypes.wintypes.MSG.from_address(int(message))
-            if msg.message == 0x0312 and msg.wParam == HOTKEY_ID:  # WM_HOTKEY
-                self.callback()
-                return True, 0
+        try:
+            if os.name == "nt" and bytes(event_type) == b"windows_generic_MSG":
+                import ctypes.wintypes
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0312 and msg.wParam == HOTKEY_ID:  # WM_HOTKEY
+                    self.callback()
+                    return True, 0
+        except Exception:
+            pass
         return False, 0
 
 
