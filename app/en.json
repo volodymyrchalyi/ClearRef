@@ -343,5 +343,21 @@
  "Диктовка працює у Windows (Win+H).": "Dictation works on Windows (Win+H).",
  "Не вдалося запустити диктовку. Натисни Win+H.": "Could not start dictation. Press Win+H.",
  "Диктовка Windows: говори англійською чи українською. Мова — Win+Пробіл.": "Windows dictation: speak English or Ukrainian. Switch language with Win+Space.",
- "Ctrl+Enter — зберегти нотатку, Esc — скасувати, Ctrl +/− — розмір шрифту.": "Ctrl+Enter saves the note, Esc cancels, Ctrl +/− changes the font size."
+ "Ctrl+Enter — зберегти нотатку, Esc — скасувати, Ctrl +/− — розмір шрифту.": "Ctrl+Enter saves the note, Esc cancels, Ctrl +/− changes the font size.",
+ "Колір тексту": "Text colour",
+ "Маркер": "Highlight",
+ "Заливка": "Fill",
+ "Жирний": "Bold",
+ "Курсив": "Italic",
+ "Підкреслений": "Underline",
+ "Шрифт": "Font",
+ "Ще": "More",
+ "Формат тексту": "Text format",
+ "Вирівнювання": "Alignment",
+ "Щоб повернути текст, виділи нотатку (без редагування).": "To rotate the text, select the note (not while editing).",
+ "Вирівняти ліворуч": "Align left",
+ "Вирівняти по центру": "Align centre",
+ "Вирівняти праворуч": "Align right",
+ "Повернути на 90°": "Rotate 90°",
+ "Скинути форматування": "Clear formatting"
 }

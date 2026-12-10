@@ -27,6 +27,7 @@ from pur_import import IDENTITY, read_pur
 from pureref_actions import PureRefActions
 from extra_features import ExtraFeatures
 from clipboard_items import ClipboardItems, MIME as ITEMS_MIME
+from note_format import NoteFormat
 import updater
 import theme
 import grid_settings
@@ -455,13 +456,16 @@ class BoardView(QGraphicsView):
             alt = bool(mods & Qt.KeyboardModifier.AltModifier)
             shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
             if control or (alt and shift):
-                if card is not None and card.entry["type"] == "image" and card.flags() & ITEM.ItemIsMovable and not card.isSelected():
+                if card is not None and card.entry["type"] in ("image", "note") and card.flags() & ITEM.ItemIsMovable and not card.isSelected():
                     self.board.scene.clearSelection()
                     card.setSelected(True)
-                if self.board.selected_photos():
+                if self.board.selected_transformables():
                     kind = "resize" if control and alt else "snap_rotate" if control and shift else "rotate" if control else "flip"
                     self.begin_transform("resize_horizontal" if kind == "resize" else kind, self.mapToScene(pixel))
                     return
+            if self.rotate_handle_at(pixel):
+                self.begin_transform("rotate", self.mapToScene(pixel))
+                return
             handle = self.resize_handle_at(pixel)
             if handle is not None:
                 corner, opposite = handle
@@ -695,7 +699,7 @@ class BoardView(QGraphicsView):
             painter.drawPoints([QPointF(x, y) for y in ys for x in xs])
 
     def begin_transform(self, kind, start, pivot=None, corner=None):
-        photos = self.board.selected_photos()
+        photos = self.board.selected_transformables()
         if not photos:
             return
         if pivot is None:
@@ -729,20 +733,34 @@ class BoardView(QGraphicsView):
         self.board.apply_photo_transform(matrices, pivot, transform)
 
     def resize_handles(self):
-        photos = self.board.selected_photos()
-        if not photos or self.board.mode:
+        photos = self.board.selected_transformables()
+        if not photos or self.board.mode or self.board.inline_note is not None:
             return []
         bounds = self.board.photo_bounds(photos)
         corners = [bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()]
         if (self.mapFromScene(corners[0]) - self.mapFromScene(corners[2])).manhattanLength() < 25:
             return []
-        return [(corner, corners[(i + 2) % 4]) for i, corner in enumerate(corners)]
+        middles = [(corners[i] + corners[(i + 1) % 4]) / 2 for i in range(4)]
+        return ([(corner, corners[(i + 2) % 4]) for i, corner in enumerate(corners)]
+                + [(middle, middles[(i + 2) % 4]) for i, middle in enumerate(middles)])
 
     def resize_handle_at(self, pixel):
         for corner, opposite in self.resize_handles():
             if (self.mapFromScene(corner) - pixel).manhattanLength() <= 9:
                 return corner, opposite
         return None
+
+    def rotate_handle(self):
+        """Scene point of the round rotation handle above the selection (screen distance 26 px)."""
+        handles = self.resize_handles()
+        if not handles:
+            return None
+        top = handles[4][0]
+        return self.mapToScene(self.mapFromScene(top) - QPoint(0, 26))
+
+    def rotate_handle_at(self, pixel):
+        point = self.rotate_handle()
+        return point is not None and (self.mapFromScene(point) - pixel).manhattanLength() <= 11
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
@@ -755,13 +773,19 @@ class BoardView(QGraphicsView):
             pen = QPen(QColor("#58d9ae"), 1 / zoom, Qt.PenStyle.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            if len(self.board.selected_photos()) > 1:
+            if len(self.board.selected_transformables()) > 1:
                 painter.drawRect(QRectF(handles[0][0], handles[2][0]).normalized())
+            rotate = self.rotate_handle()
+            painter.drawLine(handles[4][0], rotate)
             painter.setPen(QPen(QColor("#142823"), 1 / zoom))
             painter.setBrush(QColor("#58d9ae"))
             radius = 3.5 / zoom
-            for point, _ in handles:
-                painter.drawRect(QRectF(point.x() - radius, point.y() - radius, 2 * radius, 2 * radius))
+            for index, (point, _) in enumerate(handles):
+                if index < 4:
+                    painter.drawRect(QRectF(point.x() - radius, point.y() - radius, 2 * radius, 2 * radius))
+                else:
+                    painter.drawEllipse(point, radius, radius)
+            painter.drawEllipse(rotate, radius * 1.3, radius * 1.3)
             painter.restore()
 
     def draw_measurements(self, painter):
@@ -961,7 +985,7 @@ class NoteTextItem(QGraphicsTextItem):
             super().keyPressEvent(event)
 
 
-class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
+class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
     def __init__(self):
         super().__init__()
         self.model = new_project()
@@ -1009,6 +1033,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
             scrollbar.valueChanged.connect(self.position_note_editor)
         self.scene.selectionChanged.connect(self.view.viewport().update)
         self.scene.selectionChanged.connect(self.refresh_photo_actions)
+        self.make_note_bar()
         self.resize(1280, 800)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.settings = QSettings("ClearRef", "ClearRef")
@@ -1774,6 +1799,11 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
     def selected_photos(self):
         return [item for item in self.scene.selectedItems() if isinstance(item, Card)
                 and item.entry["type"] == "image" and item.flags() & ITEM.ItemIsMovable]
+
+    def selected_transformables(self):
+        """Photos and notes that can be scaled / rotated with the selection handles."""
+        return [item for item in self.scene.selectedItems() if isinstance(item, Card)
+                and item.entry["type"] in ("image", "note") and item.flags() & ITEM.ItemIsMovable]
 
     def dragged_cards(self, roots):
         branches = {}
@@ -2869,8 +2899,11 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         """Start Windows voice typing (Win+H) for the note being edited; it understands the languages
         installed in Windows, e.g. English and Ukrainian."""
         if self.inline_note is None:
-            self.statusBar().showMessage(tr("Диктувати можна під час редагування нотатки: двічі клацни по ній."), 5000)
-            return
+            target = self.note_target()
+            if target is None or target[0] != "card":
+                self.statusBar().showMessage(tr("Диктувати можна під час редагування нотатки: двічі клацни по ній."), 5000)
+                return
+            self.edit_note(card=target[1])
         self.inline_note[1].setFocus(Qt.FocusReason.OtherFocusReason)
         if os.name != "nt":
             self.statusBar().showMessage(tr("Диктовка працює у Windows (Win+H)."), 5000)
@@ -2911,20 +2944,23 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         holder, item, position, card, parent, baseline = self.inline_note
         html = item.document().toHtml()
         has_text = bool(item.toPlainText().strip())
+        pending = getattr(item, "pending_background", None)
         self.inline_note = None
         item.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         item.clearFocus()
         if holder.scene() is not None:
             self.scene.removeItem(holder)
-        if commit and has_text and (card is None or html != baseline):
+        if commit and has_text and (card is None or html != baseline or pending):
             before = self.edit_state()
             if card is None:
                 scale = self.view.transform().m11()
                 matrix = QTransform.fromScale(1 / scale, 1 / scale)
                 self.new_annotation("note", position, parent=parent, transform=matrix,
-                                    html=html, size=[-1, -1], background="#292f36")
+                                    html=html, size=[-1, -1], background=pending or "#292f36")
             else:
                 card.entry["html"] = html
+                if pending:
+                    card.entry["background"] = pending
                 self.render_note(card)
                 self.update_links()
             self.record_edit(before, tr("Змінити нотатку") if card else tr("Додати нотатку"))
