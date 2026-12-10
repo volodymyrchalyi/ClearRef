@@ -381,6 +381,18 @@ class BoardView(QGraphicsView):
         self.setMouseTracking(True)
         self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
 
+    def keyPressEvent(self, event):
+        if (self.board.mode == "draw" and self.board.inline_note is None
+                and not event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
+            key, native = event.key(), event.nativeVirtualKey()
+            if key == Qt.Key.Key_BracketLeft or native == 0xDB:
+                self.board.step_draw_width(-1)
+                return
+            if key == Qt.Key.Key_BracketRight or native == 0xDD:
+                self.board.step_draw_width(1)
+                return
+        super().keyPressEvent(event)
+
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
         if delta:
@@ -2743,7 +2755,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.set_mode("draw" if enabled else "")
         if enabled:
             self.update_draw_swatch()
-            self.statusBar().showMessage(tr("Малюй лівою кнопкою. Палітра внизу. Q — режим вибору."))
+            self.statusBar().showMessage(tr("Малюй лівою кнопкою. Палітра внизу. [ і ] — розмір пензлика. Q — режим вибору."))
 
     def choose_ruler(self, enabled):
         self.set_mode("ruler" if enabled else "")
@@ -3045,6 +3057,18 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
     def set_draw_kind(self, kind):
         self.draw_kind = kind
         self.settings.setValue("draw/kind", kind)
+
+    def step_draw_width(self, direction):
+        """[ makes the brush (pen, eraser, shapes) thinner, ] makes it thicker."""
+        width = self.draw_width
+        step = 1 if width < 10 else 2 if width < 20 else 4
+        new = max(1, min(40, width + direction * step))
+        self.draw_width_input.setValue(new)
+        self.statusBar().showMessage(tr("Розмір пензлика: {width} px", width=new), 1500)
+        if self.draw_kind == "eraser" and self.drawing is None:
+            pixel = self.view.viewport().mapFromGlobal(QCursor.pos())
+            self.show_eraser_guide(self.view.mapToScene(pixel))
+            QTimer.singleShot(700, lambda: self.guide.hide() if self.drawing is None else None)
 
     def set_draw_width(self, width):
         self.draw_width = width
