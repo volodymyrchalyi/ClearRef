@@ -1671,9 +1671,12 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
     def update_title_strip(self):
         point = self.mapFromGlobal(QCursor.pos())
-        height = self.title_strip.height() if self.title_strip.isVisible() else FRAME_MARGIN
+        height = max(38, self.title_strip.height())
+        # the strip appears as soon as the cursor enters its own height at the top, not only at the very edge
+        # (not while a button is held, so that dragging or drawing near the top is not interrupted)
+        idle = self.title_strip.isVisible() or QApplication.mouseButtons() == Qt.MouseButton.NoButton
         visible = (self.isVisible() and not self.isMinimized() and 0 <= point.x() < self.width()
-                   and 0 <= point.y() < height and QApplication.activePopupWidget() is None)
+                   and 0 <= point.y() < height and QApplication.activePopupWidget() is None and idle)
         was_visible = self.title_strip.isVisible()
         self.title_strip.setVisible(visible or self.title_strip.start is not None)
         if self.title_strip.isVisible():
