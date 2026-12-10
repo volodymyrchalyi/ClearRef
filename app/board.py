@@ -516,7 +516,20 @@ class BoardView(QGraphicsView):
                              rect.top() if clicked.y() < rect.center().y() else rect.bottom())
             self.photo_drag = (start, origins, grabbed.mapToScene(corner), False)
 
+    def brush_ring_radius(self):
+        """Screen radius of the brush outline for the current tool and size."""
+        width = self.board.draw_width
+        return max(2.0, width * 1.5 + 6) if self.board.draw_kind == "eraser" else max(2.0, width / 2)
+
+    def leaveEvent(self, event):
+        self.brush_pos = None
+        self.viewport().update()
+        super().leaveEvent(event)
+
     def mouseMoveEvent(self, event):
+        if self.board.mode == "draw":
+            self.brush_pos = event.position()
+            self.viewport().update()
         if self.board.inline_note is not None and self.scene().mouseGrabberItem() is self.board.inline_note[1]:
             QGraphicsView.mouseMoveEvent(self, event)
             return
@@ -614,7 +627,8 @@ class BoardView(QGraphicsView):
             return
         if self.pan is not None and event.button() == self.pan[0]:
             self.pan = None
-            self.setCursor(Qt.CursorShape.CrossCursor if self.board.mode else Qt.CursorShape.ArrowCursor)
+            self.setCursor(Qt.CursorShape.BlankCursor if self.board.mode == "draw" else
+                           Qt.CursorShape.CrossCursor if self.board.mode else Qt.CursorShape.ArrowCursor)
             return
         if event.button() == LEFT and self.board.callout_curve_drag is not None:
             self.board.finish_callout_curve(self.mapToScene(event.position().toPoint()))
@@ -776,6 +790,20 @@ class BoardView(QGraphicsView):
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
+        if self.board.mode == "draw" and getattr(self, "brush_pos", None) is not None and self.pan is None:
+            zoom = self.transform().m11()
+            center = self.mapToScene(self.brush_pos.toPoint())
+            radius = self.brush_ring_radius() / zoom
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for color, width in ((QColor(0, 0, 0, 150), 2.6), (QColor(255, 255, 255, 230), 1.1)):
+                pen = QPen(color, width / zoom)
+                painter.setPen(pen)
+                painter.drawEllipse(center, radius, radius)
+            painter.setPen(QPen(QColor(255, 255, 255, 230), 1.6 / zoom))
+            painter.drawPoint(center)
+            painter.restore()
         if self.board.mode == "ruler":
             self.draw_measurements(painter)
         handles = self.resize_handles()
@@ -2622,6 +2650,17 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                               (QMessageBox.StandardButton.Discard, "Не зберігати"),
                               (QMessageBox.StandardButton.Cancel, "Скасувати")):
             box.button(button).setText(tr(label))
+        box.setStyleSheet(
+            "QPushButton {min-width: 96px; padding: 6px 14px; border-radius: 6px; border: 1px solid #3c3c3c; "
+            "background: #2c2c2c; color: #e6e6e6;}"
+            "QPushButton:hover {background: #383838;}")
+        box.button(QMessageBox.StandardButton.Save).setStyleSheet(
+            "QPushButton {background: #2f9b6b; border: 1px solid #3fb985; color: #ffffff; font-weight: bold;}"
+            "QPushButton:hover {background: #38b07c;}")
+        box.button(QMessageBox.StandardButton.Discard).setStyleSheet(
+            "QPushButton {background: #5a2a2d; border: 1px solid #a8454b; color: #ffd9db;}"
+            "QPushButton:hover {background: #7a3338;}")
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
         confirm = box.exec()
         if confirm == QMessageBox.StandardButton.Save:
             return self.save()
@@ -2759,7 +2798,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.ruler_action.setChecked(mode == "ruler")
         self.draw_palette.setVisible(mode == "draw")
         self.callout_palette.setVisible(mode == "callout")
-        self.view.setCursor(Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
+        self.view.setCursor(Qt.CursorShape.BlankCursor if mode == "draw" else
+                            Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
+        self.view.viewport().update()
         self.view.viewport().update()
         if not mode:
             self.statusBar().showMessage(tr("Перетягни фото, щоб змінити розкладку. C — новий зв’язок. F — до LOPA."))
@@ -3074,6 +3115,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
     def set_draw_kind(self, kind):
         self.draw_kind = kind
+        self.view.viewport().update()
         self.settings.setValue("draw/kind", kind)
 
     def step_draw_width(self, direction):
@@ -3083,14 +3125,11 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         new = max(1, min(40, width + direction * step))
         self.draw_width_input.setValue(new)
         self.statusBar().showMessage(tr("Розмір пензлика: {width} px", width=new), 1500)
-        if self.draw_kind == "eraser" and self.drawing is None:
-            pixel = self.view.viewport().mapFromGlobal(QCursor.pos())
-            self.show_eraser_guide(self.view.mapToScene(pixel))
-            QTimer.singleShot(700, lambda: self.guide.hide() if self.drawing is None else None)
 
     def set_draw_width(self, width):
         self.draw_width = width
         self.settings.setValue("draw/width", width)
+        self.view.viewport().update()
 
     def choose_draw_color(self):
         color = QColorDialog.getColor(QColor(self.draw_color or self.model["color"]), self, tr("Колір штриха"))
@@ -3133,8 +3172,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         pen.setCosmetic(True)
         self.guide.setPen(pen)
         self.guide_fill.setPath(QPainterPath())
-        self.guide.setPath(ring)
-        self.guide.show()
+        self.guide.setPath(QPainterPath())
 
     @staticmethod
     def erase_polyline(points, center, radius):

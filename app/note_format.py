@@ -9,16 +9,17 @@ import theme
 from i18n import tr
 
 BAR_STYLE = """
-QFrame#noteBar {background: #1e1e1e; border: 1px solid #333333; border-radius: 9px;}
-QFrame#noteBar QPushButton {background: transparent; border: 0; border-radius: 6px; color: #e6e6e6;
-    min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; font-size: 14px;}
+QFrame#noteBar {background: #1e1e1e; border: 1px solid #333333; border-radius: 7px;}
+QFrame#noteBar QPushButton {background: transparent; border: 0; border-radius: 5px; color: #e6e6e6;
+    min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; font-size: 13px; padding: 0;}
 QFrame#noteBar QPushButton:hover {background: #333333;}
 QFrame#noteBar QPushButton:checked {background: #484848;}
-QFrame#noteBar QSpinBox, QFrame#noteBar QFontComboBox {background: #2a2a2a; border: 0; border-radius: 6px;
-    padding: 3px 4px; color: #e6e6e6; min-height: 20px;}
-QFrame#noteBar QSpinBox {min-width: 44px;}
-QFrame#noteBar QFontComboBox {min-width: 120px; max-width: 140px;}
-QFrame#noteBar QFrame#sep {background: #3a3a3a; min-width: 1px; max-width: 1px; margin: 4px 3px;}
+QFrame#noteBar QSpinBox, QFrame#noteBar QFontComboBox {background: #2a2a2a; border: 0; border-radius: 5px;
+    padding: 1px 3px; color: #e6e6e6; min-height: 18px; font-size: 12px;}
+QFrame#noteBar QSpinBox {min-width: 30px; max-width: 38px;}
+QFrame#noteBar QSpinBox::up-button, QFrame#noteBar QSpinBox::down-button {width: 0; height: 0;}
+QFrame#noteBar QFontComboBox {min-width: 84px; max-width: 96px;}
+QFrame#noteBar QFrame#sep {background: #3a3a3a; min-width: 1px; max-width: 1px; margin: 3px 2px;}
 """
 
 
@@ -31,8 +32,8 @@ class NoteFormat:
         frame.setObjectName("noteBar")
         frame.setStyleSheet(BAR_STYLE)
         layout = QHBoxLayout(frame)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(2)
+        layout.setContentsMargins(4, 3, 4, 3)
+        layout.setSpacing(1)
         self.note_color_buttons = {}
 
         def button(text, handler, tip, key=None):
