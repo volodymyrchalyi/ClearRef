@@ -373,5 +373,7 @@
  "Список із позначками": "Checklist",
  "Список": "List",
  "Вирівняти по ширині": "Justify",
- "Закреслений": "Strikethrough"
+ "Закреслений": "Strikethrough",
+ "Закріплено поверх усіх вікон": "Pinned on top of all windows",
+ "Закріпити поверх усіх вікон": "Pin on top of all windows"
 }

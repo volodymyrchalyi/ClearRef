@@ -1497,6 +1497,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.opacity_label.setText(tr("Непрозорість"))
         for label, button in self.title_buttons.items():
             button.setToolTip(tr(label))
+        pin = self.title_buttons.get("Поверх усіх вікон")
+        if pin is not None:
+            pin.setToolTip(tr("Закріплено поверх усіх вікон" if pin.isChecked() else "Закріпити поверх усіх вікон"))
         for (button, _, _), label in zip(self.history_buttons, ("Скасувати дію", "Повторити дію")):
             button.setToolTip(tr(label))
         self.translate_draw_palette()
@@ -1650,6 +1653,13 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 button.toggled.connect(lambda checked: self.stay_on_top_action.isChecked() != checked
                                        and self.stay_on_top_action.trigger())
                 self.stay_on_top_action.toggled.connect(button.setChecked)
+
+                def refresh_pin(checked, button=button):
+                    button.setIcon(theme.icon("pin" if checked else "pin_off", "#ffffff" if checked else "#9a9a9a"))
+                    button.setToolTip(tr("Закріплено поверх усіх вікон" if checked else "Закріпити поверх усіх вікон"))
+
+                button.toggled.connect(refresh_pin)
+                refresh_pin(button.isChecked())
             else:
                 button.clicked.connect(command)
             layout.addWidget(button)
