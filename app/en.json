@@ -361,5 +361,6 @@
  "Повернути на 90°": "Rotate 90°",
  "Скинути форматування": "Clear formatting",
  "Розмір пензлика: {width} px": "Brush size: {width} px",
- "Малюй лівою кнопкою. Палітра внизу. [ і ] — розмір пензлика. Q — режим вибору.": "Draw with the left mouse button. The palette is at the bottom. Press [ and ] change brush size. Q for selection mode."
+ "Малюй лівою кнопкою. Палітра внизу. [ і ] — розмір пензлика. Q — режим вибору.": "Draw with the left mouse button. The palette is at the bottom. Press [ and ] change brush size. Q for selection mode.",
+ "Наступний вигляд": "Next view"
 }

@@ -1026,6 +1026,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.measurements = []
         self.inline_note = None
         self.view_history = []
+        self.view_forward = []
         self.tier_timer = QTimer(self)
         self.tier_timer.setSingleShot(True)
         self.tier_timer.setInterval(180)
@@ -1135,6 +1136,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.zoom_out_action = self.action("Зменшити масштаб полотна", lambda: self.zoom_step(1 / 1.16), "Ctrl+-")
         self.zoom_reset_action = self.action("Масштаб полотна 100%", self.reset_zoom, "Ctrl+0")
         self.previous_view_action = self.action("Попередній вигляд", self.previous_view, "Shift+Z")
+        self.next_view_action = self.action("Наступний вигляд", self.next_view, "Shift+Y")
         self.make_pureref_actions()
         self.make_title_strip()
         self.setup_updates()
@@ -1204,7 +1206,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             "export_selection_action": "export", "export_images_action": "export",
             "export_all_images_action": "export", "fit_action": "fit", "focus_items_action": "focus",
             "zoom_in_action": "zoom_in", "zoom_out_action": "zoom_out", "zoom_reset_action": "zoom_in",
-            "previous_view_action": "reset", "next_image_action": "next", "previous_image_action": "previous",
+            "previous_view_action": "reset", "next_view_action": "reset", "next_image_action": "next", "previous_image_action": "previous",
             "grid_action": "grid", "select_action": "select", "delete_action": "delete",
             "escape_action": "escape", "selection_mode_action": "mode", "ruler_action": "ruler",
             "lopa_action": "target", "lock_action": "lock", "link_action": "link", "callout_action": "callout",
@@ -1316,7 +1318,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                            self.next_image_action])
         canvas.addSeparator()
         canvas.addActions([self.zoom_in_action, self.zoom_out_action, self.zoom_reset_action,
-                           self.previous_view_action])
+                           self.previous_view_action, self.next_view_action])
         canvas.addSeparator()
         grid = self.submenu(canvas, "Сітка", "grid")
         grid.addAction(self.grid_action)
@@ -1746,6 +1748,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         if not self.view_history or self.view_history[-1] != snapshot:
             self.view_history.append(snapshot)
             del self.view_history[:-40]
+            self.view_forward.clear()
 
     def previous_view(self):
         self.wheel_burst.stop()
@@ -1753,6 +1756,19 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             transform, center = self.view_history.pop()
             current = self.view.mapToScene(self.view.viewport().rect().center())
             if transform != self.view.transform() or QLineF(center, current).length() * transform.m11() > 2:
+                self.view_forward.append((self.view.transform(), current))
+                self.view.setTransform(transform)
+                self.view.centerOn(center)
+                break
+
+    def next_view(self):
+        """Shift+Y: step forward again after Shift+Z went back."""
+        self.wheel_burst.stop()
+        while self.view_forward:
+            transform, center = self.view_forward.pop()
+            current = self.view.mapToScene(self.view.viewport().rect().center())
+            if transform != self.view.transform() or QLineF(center, current).length() * transform.m11() > 2:
+                self.view_history.append((self.view.transform(), current))
                 self.view.setTransform(transform)
                 self.view.centerOn(center)
                 break
@@ -2045,6 +2061,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.finish_note(commit=False)
         self.callout_curve_drag = None
         self.view_history.clear()
+        self.view_forward.clear()
         self.measuring = None
         self.measurements.clear()
         self.wheel_burst.stop()
@@ -2431,6 +2448,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.update_links()
         self.fit_board(remember=False)
         self.view_history.clear()
+        self.view_forward.clear()
         self.update_title()
         self.unsaved_import = not bool(filename) and bool(model["items"])
         self.history.clear()
