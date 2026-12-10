@@ -21,6 +21,14 @@ STATUS = "#212121"
 
 # 24x24 line icons, drawn for ClearRef. Each value is the inside of an <svg>.
 ICONS = {
+    "pencil": '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/><path d="m14.5 5.5 3 3"/>',
+    "tool_line": '<path d="M5 19 19 5"/>',
+    "tool_circle": '<circle cx="12" cy="12" r="8"/>',
+    "tool_square": '<rect x="4.5" y="4.5" width="15" height="15" rx="1.5"/>',
+    "tool_arrow": '<path d="M5 19 19 5"/><path d="M9 5h10v10"/>',
+    "tool_camera": '<path d="M4 20 12 12"/><path d="M5 5l7 7 7-7"/><rect x="9.5" y="9.5" width="5" height="5" fill="#cfcfcf"/>',
+    "eraser": '<path d="M19 20H8.5l-4.2-4.2a1.5 1.5 0 0 1 0-2.1L13.700 4.300a1.500 1.500 0 0 1 2.100 0l4.200 4.200a1.500 1.500 0 0 1 0 2.100L11 19.500"/><path d="m7 11 6 6"/>',
+    "mic": '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M8.500 21h7"/>',
     "help": '<circle cx="12" cy="12" r="9"/><path d="M9.3 9.2a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.8v.6"/><path d="M12 17.2h.01"/>',
     "hierarchy": '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>',
     "settings": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',

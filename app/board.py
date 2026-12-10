@@ -15,7 +15,7 @@ import traceback
 import uuid
 from zipfile import ZipFile, ZIP_STORED
 
-from PySide6.QtCore import QByteArray, QBuffer, QDataStream, QEvent, QIODevice, QLineF, QPoint, QPointF, QRect, QRectF, QSaveFile, QSettings, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QByteArray, QBuffer, QDataStream, QEvent, QIODevice, QLineF, QPoint, QPointF, QRect, QRectF, QSaveFile, QSizeF, QSettings, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap, QTextCharFormat, QFont, QTextCursor, QTextDocument, QTransform, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QInputDialog, QGraphicsEllipseItem,
     QGraphicsItem, QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem,
@@ -89,6 +89,14 @@ def write_recovery(target, model):
     save_project(str(target), model)
 
 
+DRAW_PALETTE_STYLE = """
+QToolBar#drawPalette {background: #1c1c1c; border: 0; border-top: 1px solid #333; spacing: 4px; padding: 5px 8px;}
+QToolBar#drawPalette QToolButton {background: transparent; border: 0; border-radius: 6px; padding: 5px; margin: 0 1px;}
+QToolBar#drawPalette QToolButton:hover {background: #333333;}
+QToolBar#drawPalette QToolButton:checked {background: #484848;}
+QToolBar#drawPalette::separator {background: #3a3a3a; width: 1px; margin: 5px 8px;}
+QToolBar#drawPalette QSpinBox {background: #262626; border: 1px solid #3a3a3a; border-radius: 6px; padding: 3px 4px; min-width: 52px; color: #e6e6e6;}
+"""
 BASE_TIER = 840
 LOPA_TIER = 3600
 TIERS = (840, 1680, 3360, 6720, None)
@@ -391,6 +399,11 @@ class BoardView(QGraphicsView):
     def mousePressEvent(self, event):
         mods = event.modifiers()
         if self.board.inline_note is not None:
+            if event.button() == RIGHT and self.board.note_editor_contains(self.mapToScene(event.position().toPoint())):
+                return
+            if event.button() == LEFT and self.board.note_editor_contains(self.mapToScene(event.position().toPoint())):
+                QGraphicsView.mousePressEvent(self, event)
+                return
             self.board.finish_note()
             if event.button() == LEFT:
                 return
@@ -488,6 +501,9 @@ class BoardView(QGraphicsView):
             self.photo_drag = (start, origins, grabbed.mapToScene(corner), False)
 
     def mouseMoveEvent(self, event):
+        if self.board.inline_note is not None and self.scene().mouseGrabberItem() is self.board.inline_note[1]:
+            QGraphicsView.mouseMoveEvent(self, event)
+            return
         if self.board.crop_drag is not None:
             self.board.crop_move(self.mapToScene(event.position().toPoint()))
             return
@@ -557,8 +573,15 @@ class BoardView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self.board.inline_note is not None and self.scene().mouseGrabberItem() is self.board.inline_note[1]:
+            QGraphicsView.mouseReleaseEvent(self, event)
+            return
         if event.button() == LEFT and self.board.crop_drag is not None:
             self.board.crop_release(self.mapToScene(event.position().toPoint()))
+            return
+        if (event.button() == RIGHT and self.right_drag is None and self.board.inline_note is not None
+                and self.board.note_editor_contains(self.mapToScene(event.position().toPoint()))):
+            self.board.show_text_menu(event.globalPosition().toPoint())
             return
         if event.button() == RIGHT:
             if self.right_drag is not None:
@@ -617,6 +640,9 @@ class BoardView(QGraphicsView):
         return bool(event.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
 
     def mouseDoubleClickEvent(self, event):
+        if self.board.inline_note is not None:
+            QGraphicsView.mouseDoubleClickEvent(self, event)
+            return
         if self.board.mode == "callout" and event.button() == LEFT:
             self.mousePressEvent(event)
             return
@@ -912,18 +938,25 @@ class WindowTitleStrip(QWidget):
             event.ignore()
 
 
-class NoteEditor(QTextEdit):
-    def __init__(self, board, parent):
-        super().__init__(parent)
+class NoteTextItem(QGraphicsTextItem):
+    """Text of a note on the board; becomes editable right where it is drawn."""
+
+    def __init__(self, board):
+        super().__init__()
         self.board = board
-        self.setAcceptRichText(False)
 
     def keyPressEvent(self, event):
+        control = event.modifiers() & Qt.KeyboardModifier.ControlModifier
         if event.key() == Qt.Key.Key_Escape:
             self.board.finish_note(commit=False)
-        elif (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-              and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and control:
             self.board.finish_note()
+        elif control and event.key() == Qt.Key.Key_M:
+            self.board.dictate()
+        elif control and event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.board.note_font_step(1)
+        elif control and event.key() == Qt.Key.Key_Minus:
+            self.board.note_font_step(-1)
         else:
             super().keyPressEvent(event)
 
@@ -951,6 +984,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.callout_shape = "arrow"
         self.callout_style = CALLOUT_STYLE.copy()
         self.drawing = None
+        self.erasing = None
         self.camera_edit = None
         self.measuring = None
         self.measurements = []
@@ -981,7 +1015,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.note_font = QTextDocument().defaultFont()
         self.grid = grid_settings.load(self.settings)
         kind = self.settings.value("draw/kind", "free", type=str)
-        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "arrow", "camera") else "free"
+        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "arrow", "camera", "eraser") else "free"
         self.draw_width = min(max(self.settings.value("draw/width", 3, type=int), 1), 40)
         self.draw_color = self.settings.value("draw/color", "", type=str) or None
         ui_size = self.settings.value("interface_font_size", 0, type=int)
@@ -2280,7 +2314,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
             document.setTextWidth(entry["size"][0])
         else:
             document.setTextWidth(-1)
-        child = QGraphicsTextItem()
+        child = NoteTextItem(self)
         child.setParentItem(card)
         child.setDocument(document)
         child.setDefaultTextColor(foreground)
@@ -2650,6 +2684,7 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.callout_sizing = False
         self.callout_rebind = None
         self.drawing = None
+        self.erasing = None
         self.camera_edit = None
         self.measuring = None
         self.measurements.clear()
@@ -2746,80 +2781,141 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         return card
 
     def edit_note(self, position=None, card=None, parent=None):
+        """Edit a note directly on the board: same place, size and font, no separate window."""
         self.finish_note()
         if card is not None:
             position = card.mapToScene(QPointF())
             parent = card.parentItem()
+            item = card.note_text
+            background = QColor(card.entry["background"] or "#1b1d22")
+            if not background.isValid() or background.alpha() == 0:
+                background = QColor("#1b1d22")
+            holder = QGraphicsRectItem(card)
+            minimum = QSizeF(card.entry["size"][0] if card.entry["size"][0] > 0 else 0,
+                             card.entry["size"][1] if card.entry["size"][1] > 0 else 0)
+        else:
+            item = NoteTextItem(self)
+            document = LocalNote()
+            document.setDefaultFont(self.note_font)
+            item.setDocument(document)
+            item.setDefaultTextColor(QColor("#f6f8fa"))
+            background = QColor("#292f36")
+            holder = QGraphicsRectItem()
+            scale = self.view.transform().m11()
+            holder.setTransform(QTransform.fromScale(1 / scale, 1 / scale))
+            holder.setPos(position)
+            self.scene.addItem(holder)
+            item.setParentItem(holder)
+            minimum = QSizeF(140, 0)
+        holder.setBrush(background)
+        frame = QPen(QColor("#58d9ae"), 1.2)
+        frame.setCosmetic(True)
+        holder.setPen(frame)
+        holder.setZValue(0.5)
+        holder.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        item.setZValue(1)
+        item.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        item.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
+        baseline = item.document().toHtml()
 
-        panel = QWidget(self.view.viewport())
-        panel.setObjectName("inlineNote")
-        panel.setStyleSheet("#inlineNote {background: #292f36; border: 1px solid #58d9ae;}")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(3)
-        editor = NoteEditor(self, panel)
-        editor.document().setDefaultFont(self.note_font)
-        editor.setPlaceholderText(tr("Текст нотатки"))
-        editor.setStyleSheet("QTextEdit {background: #292f36; color: #f6f8fa; border: 0;}")
-        if card is not None:
-            self.load_note_text(editor.document(), dict(card.entry, background="#292f36"))
-            editor.moveCursor(QTextCursor.MoveOperation.End)
-        baseline = editor.toHtml()
-        layout.addWidget(editor)
+        def fit_frame():
+            box = item.boundingRect()
+            holder.setRect(0, 0, max(box.width(), minimum.width()), max(box.height(), minimum.height(), 22))
 
-        tools = QHBoxLayout()
-        size_input = QSpinBox(panel)
-        size_input.setRange(4, 512)
-        size_input.setValue(round(editor.fontPointSize() or self.note_font.pointSizeF()))
-        size_input.setToolTip(tr("Розмір шрифту (пт)"))
-        tools.addWidget(size_input)
-        tools.addStretch()
-        for symbol, label, commit in (("✓", "Зберегти", True), ("×", "Скасувати", False)):
-            button = QPushButton(symbol, panel)
-            button.setToolTip(tr(label))
-            button.clicked.connect(lambda checked=False, keep=commit: self.finish_note(keep))
-            tools.addWidget(button)
-        layout.addLayout(tools)
+        item.document().contentsChanged.connect(fit_frame)
+        fit_frame()
+        self.inline_note = holder, item, position, card, parent, baseline
+        item.setFocus(Qt.FocusReason.OtherFocusReason)
+        cursor = item.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        item.setTextCursor(cursor)
+        self.statusBar().showMessage(tr("Ctrl+Enter — зберегти нотатку, Esc — скасувати, Ctrl +/− — розмір шрифту."))
 
-        def apply_font_size(size):
-            cursor = editor.textCursor()
-            whole_note = QTextCursor(editor.document())
-            whole_note.select(QTextCursor.SelectionType.Document)
-            style = QTextCharFormat()
-            style.setFontPointSize(size)
-            whole_note.mergeCharFormat(style)
-            editor.setTextCursor(cursor)
-            editor.mergeCurrentCharFormat(style)
+    def show_text_menu(self, global_position):
+        item = self.inline_note[1]
+        cursor = item.textCursor()
+        clipboard = QApplication.clipboard()
+        menu = QMenu(self)
+        has_selection = cursor.hasSelection()
 
-        size_input.valueChanged.connect(apply_font_size)
-        self.inline_note = panel, editor, position, card, parent, baseline
-        self.position_note_editor()
-        panel.show()
-        panel.raise_()
-        editor.setFocus()
-        self.statusBar().showMessage(tr("Ctrl+Enter — зберегти нотатку, Esc — скасувати."))
+        def cut():
+            clipboard.setText(cursor.selection().toPlainText())
+            cursor.removeSelectedText()
+            item.setTextCursor(cursor)
 
-    def position_note_editor(self):
+        def copy():
+            clipboard.setText(cursor.selection().toPlainText())
+
+        def paste():
+            cursor.insertText(clipboard.text())
+            item.setTextCursor(cursor)
+
+        def select_all():
+            cursor.select(QTextCursor.SelectionType.Document)
+            item.setTextCursor(cursor)
+
+        for label, handler, enabled in ((tr("Вирізати"), cut, has_selection), (tr("Копіювати"), copy, has_selection),
+                                        (tr("Вставити"), paste, bool(clipboard.text())),
+                                        (tr("Виділити все"), select_all, True)):
+            action = menu.addAction(label, handler)
+            action.setEnabled(enabled)
+        menu.addSeparator()
+        menu.addAction(theme.icon("mic"), tr("Диктувати (Ctrl+M)"), self.dictate)
+        menu.exec(global_position)
+        if self.inline_note is not None:
+            self.inline_note[1].setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def dictate(self):
+        """Start Windows voice typing (Win+H) for the note being edited; it understands the languages
+        installed in Windows, e.g. English and Ukrainian."""
+        if self.inline_note is None:
+            self.statusBar().showMessage(tr("Диктувати можна під час редагування нотатки: двічі клацни по ній."), 5000)
+            return
+        self.inline_note[1].setFocus(Qt.FocusReason.OtherFocusReason)
+        if os.name != "nt":
+            self.statusBar().showMessage(tr("Диктовка працює у Windows (Win+H)."), 5000)
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            for code, flags in ((0x5B, 0), (0x48, 0), (0x48, 2), (0x5B, 2)):
+                user32.keybd_event(code, 0, flags, 0)
+        except Exception:
+            self.statusBar().showMessage(tr("Не вдалося запустити диктовку. Натисни Win+H."), 5000)
+            return
+        self.statusBar().showMessage(tr("Диктовка Windows: говори англійською чи українською. Мова — Win+Пробіл."), 7000)
+
+    def note_font_step(self, delta):
         if self.inline_note is None:
             return
-        panel, _, position, *_ = self.inline_note
-        viewport = self.view.viewport()
-        width = min(360, viewport.width())
-        height = min(125, viewport.height())
-        pixel = self.view.mapFromScene(position)
-        x = max(0, min(pixel.x(), viewport.width() - width))
-        y = max(0, min(pixel.y(), viewport.height() - height))
-        panel.setGeometry(x, y, width, height)
+        document = self.inline_note[1].document()
+        whole = QTextCursor(document)
+        whole.select(QTextCursor.SelectionType.Document)
+        size = whole.charFormat().fontPointSize() or document.defaultFont().pointSizeF()
+        style = QTextCharFormat()
+        style.setFontPointSize(max(4, min(512, size + delta)))
+        whole.mergeCharFormat(style)
+
+    def position_note_editor(self):
+        pass
+
+    def note_editor_contains(self, scene_point):
+        if self.inline_note is None:
+            return False
+        item = self.inline_note[1]
+        return item.sceneBoundingRect().contains(scene_point)
 
     def finish_note(self, commit=True):
         if self.inline_note is None:
             return
-        panel, editor, position, card, parent, baseline = self.inline_note
-        html = editor.toHtml()
-        has_text = bool(editor.toPlainText().strip())
+        holder, item, position, card, parent, baseline = self.inline_note
+        html = item.document().toHtml()
+        has_text = bool(item.toPlainText().strip())
         self.inline_note = None
-        panel.hide()
-        panel.deleteLater()
+        item.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        item.clearFocus()
+        if holder.scene() is not None:
+            self.scene.removeItem(holder)
         if commit and has_text and (card is None or html != baseline):
             before = self.edit_state()
             if card is None:
@@ -2832,30 +2928,30 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
                 self.render_note(card)
                 self.update_links()
             self.record_edit(before, tr("Змінити нотатку") if card else tr("Додати нотатку"))
+        elif card is not None and card.entry["id"] in self.cards:
+            self.render_note(card)
         self.set_mode("")
         self.view.setFocus()
 
     def make_draw_palette(self):
         self.draw_palette = QToolBar(self)
+        self.draw_palette.setObjectName("drawPalette")
         self.draw_palette.setMovable(False)
         self.draw_palette.setFloatable(False)
+        self.draw_palette.setIconSize(QSize(20, 20))
+        self.draw_palette.setStyleSheet(DRAW_PALETTE_STYLE)
         self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, self.draw_palette)
         tools = QActionGroup(self.draw_palette)
         self.draw_buttons = []
-        camera_icon = QPixmap(24, 24)
-        camera_icon.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(camera_icon)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#e6edf3"), 2.2))
-        fan, body = self.camera_paths(QPointF(12, 18), QPointF(12, 5))
-        painter.drawPath(fan)
-        painter.fillPath(body, QColor("#e6edf3"))
-        painter.end()
-        for kind, icon, label in (("free", "✎", "Від руки"), ("line", "╱", "Пряма лінія"), ("circle", "○", "Коло"),
-                                  ("square", "□", "Квадрат"), ("arrow", "↗", "Стрілка"), ("camera", "", "Камера")):
-            button = self.draw_palette.addAction(icon)
+        light = "#e6e6e6"
+        for kind, icon, label in (("free", "pencil", "Від руки"), ("line", "tool_line", "Пряма лінія"),
+                                  ("circle", "tool_circle", "Коло"), ("square", "tool_square", "Квадрат"),
+                                  ("arrow", "tool_arrow", "Стрілка"), ("camera", "tool_camera", "Камера"),
+                                  ("eraser", "eraser", "Гумка")):
+            if kind == "eraser":
+                self.draw_palette.addSeparator()
+            button = self.draw_palette.addAction(theme.icon(icon, light), "")
             if kind == "camera":
-                button.setIcon(QIcon(camera_icon))
                 self.camera_draw_action = button
             button.setCheckable(True)
             button.setChecked(kind == self.draw_kind)
@@ -2866,9 +2962,10 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         for color, name in (("#ff6333", "Помаранчевий"), ("#ff526d", "Червоний"), ("#ffd166", "Жовтий"),
                             ("#46d8a2", "Зелений"), ("#63b8ff", "Блакитний"), ("#f6f8fa", "Білий")):
             swatch = QPushButton()
-            swatch.setFixedSize(19, 19)
-            swatch.setStyleSheet(f"QPushButton {{background: {color}; border: 1px solid #727b86; border-radius: 3px;}}"
-                                 "QPushButton:hover {border: 2px solid white;}")
+            swatch.setFixedSize(20, 20)
+            swatch.setCursor(Qt.CursorShape.PointingHandCursor)
+            swatch.setStyleSheet(f"QPushButton {{background: {color}; border: 2px solid #2b2b2b; border-radius: 10px;}}"
+                                 "QPushButton:hover {border: 2px solid #e6e6e6;}")
             swatch.clicked.connect(lambda checked=False, value=color: self.set_draw_color(value))
             self.draw_palette.addWidget(swatch)
             self.draw_buttons.append((swatch, name))
@@ -2884,7 +2981,9 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.draw_palette.addWidget(self.draw_width_input)
         self.draw_buttons.append((self.draw_width_input, "Товщина штриха"))
         self.draw_palette.addSeparator()
+        self.ruler_action.setIcon(theme.icon("ruler", light))
         self.draw_palette.addAction(self.ruler_action)
+        self.update_draw_swatch()
         self.translate_draw_palette()
         self.draw_palette.hide()
 
@@ -2898,7 +2997,9 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
     def update_draw_swatch(self):
         color = self.draw_color or self.model["color"]
         self.draw_color_button.setText(color.upper())
-        self.draw_color_button.setStyleSheet(f"QPushButton {{border: 2px solid {color}; padding: 2px 6px;}}")
+        self.draw_color_button.setStyleSheet(
+            f"QPushButton {{background: transparent; color: #e6e6e6; border: 0; border-bottom: 3px solid {color}; "
+            "border-radius: 0; padding: 3px 6px 1px 6px;}")
 
     def set_draw_color(self, color):
         self.draw_color = color
@@ -2942,7 +3043,137 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         fan.lineTo(end + side)
         return fan, body
 
+    # ---- eraser: removes pieces of freehand strokes and shapes under the brush
+    def eraser_radius(self):
+        return (self.draw_width * 1.5 + 6) / self.view.transform().m11()
+
+    def show_eraser_guide(self, position):
+        radius = self.eraser_radius()
+        ring = QPainterPath()
+        ring.addEllipse(position, radius, radius)
+        pen = QPen(QColor("#ffffff"), 1.2)
+        pen.setCosmetic(True)
+        self.guide.setPen(pen)
+        self.guide_fill.setPath(QPainterPath())
+        self.guide.setPath(ring)
+        self.guide.show()
+
+    @staticmethod
+    def erase_polyline(points, center, radius):
+        """Cut the part of a polyline that lies inside the circle; returns the remaining pieces."""
+        dense = []
+        step = max(radius / 3, 0.5)
+        for index, point in enumerate(points):
+            if index and dense:
+                last = dense[-1]
+                distance = math.hypot(point.x() - last.x(), point.y() - last.y())
+                count = int(distance / step)
+                for number in range(1, count + 1):
+                    ratio = number / (count + 1)
+                    dense.append(QPointF(last.x() + (point.x() - last.x()) * ratio,
+                                         last.y() + (point.y() - last.y()) * ratio))
+            dense.append(QPointF(point))
+        pieces, current, hit = [], [], False
+        for point in dense:
+            if math.hypot(point.x() - center.x(), point.y() - center.y()) > radius:
+                current.append(point)
+            else:
+                hit = True
+                if len(current) >= 2:
+                    pieces.append(current)
+                current = []
+        if len(current) >= 2:
+            pieces.append(current)
+        return pieces, hit
+
+    def erase_at(self, position):
+        radius = self.eraser_radius()
+        state = self.erasing
+        for card in list(self.cards.values()):
+            if card.entry["type"] != "drawing" or card.entry["id"] in state["gone"] or card.entry.get("locked"):
+                continue
+            if not card.sceneBoundingRect().adjusted(-radius, -radius, radius, radius).contains(position):
+                continue
+            inverse, valid = card.sceneTransform().inverted()
+            if not valid:
+                continue
+            center = inverse.map(position)
+            local = radius * math.sqrt(abs(inverse.determinant()))
+            strokes, changed = [], False
+            for stroke in card.entry["strokes"]:
+                path = path_from(stroke["path"])
+                reach = local + stroke["width"] / 2
+                if not path.boundingRect().adjusted(-reach, -reach, reach, reach).contains(center):
+                    strokes.append(stroke)
+                    continue
+                if stroke.get("fill") or card.entry.get("camera"):
+                    hit = QPainterPathStroker()
+                    hit.setWidth(stroke["width"] + 2 * local)
+                    if hit.createStroke(path).contains(center) or (stroke.get("fill") and path.contains(center)):
+                        strokes = []
+                        changed = True
+                        break
+                    strokes.append(stroke)
+                    continue
+                pieces, touched = [], False
+                for polygon in path.toSubpathPolygons():
+                    part, hit = self.erase_polyline(list(polygon), center, reach)
+                    pieces.extend(part)
+                    touched = touched or hit
+                if not touched:
+                    strokes.append(stroke)
+                    continue
+                changed = True
+                if pieces:
+                    result = QPainterPath()
+                    for piece in pieces:
+                        result.moveTo(piece[0])
+                        for point in piece[1:]:
+                            result.lineTo(point)
+                    strokes.append(dict(stroke, path=encode_path(result)))
+            if not changed:
+                continue
+            state["changed"] = True
+            card.entry["strokes"] = strokes
+            if strokes:
+                self.render_drawing(card)
+            else:
+                state["gone"].add(card.entry["id"])
+                card.hide()
+
+    def finish_erasing(self, position):
+        state, self.erasing = self.erasing, None
+        self.drawing = None
+        self.guide.hide()
+        self.guide.setPath(QPainterPath())
+        if not state["changed"]:
+            return
+        gone = state["gone"]
+        for ident in gone:
+            self.cards[ident].show()
+        if gone:
+            after = self.edit_state()
+            kept = []
+            for entry in after["items"]:
+                if entry["id"] in gone:
+                    continue
+                if entry["parent"] in gone:
+                    entry = dict(entry, parent=None, matrix=transform_list(self.cards[entry["id"]].sceneTransform()))
+                kept.append(entry)
+            after["items"] = kept
+            after["links"] = [link for link in after["links"]
+                              if link.get("source") not in gone and link.get("target") not in gone]
+            self.restore_edit(after)
+            self.set_mode("draw")
+        self.record_edit(state["before"], tr("Гумка"))
+
     def begin_drawing(self, position, parent=None):
+        if self.draw_kind == "eraser":
+            self.erasing = {"before": self.edit_state(), "gone": set(), "changed": False}
+            self.drawing = position, QPainterPath(), parent, "eraser", self.draw_width, "#ffffff"
+            self.show_eraser_guide(position)
+            self.erase_at(position)
+            return
         camera = self.camera_edit if self.draw_kind == "camera" else None
         color = self.draw_color or self.model["color"]
         if camera is not None:
@@ -2958,6 +3189,10 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.guide.show()
 
     def extend_drawing(self, position, snap=False):
+        if self.erasing is not None:
+            self.show_eraser_guide(position)
+            self.erase_at(position)
+            return
         start, path, parent, kind, width, color = self.drawing
         if snap and kind in ("line", "arrow", "camera"):
             delta = position - start
@@ -3016,6 +3251,10 @@ class BoardWindow(ClipboardItems, ExtraFeatures, PureRefActions, QMainWindow):
         self.guide_fill.setPath(paths[1])
 
     def finish_drawing(self, position, snap=False):
+        if self.erasing is not None:
+            self.erase_at(position)
+            self.finish_erasing(position)
+            return
         self.extend_drawing(position, snap)
         start, path, parent, kind, width, color = self.drawing
         self.drawing = None
