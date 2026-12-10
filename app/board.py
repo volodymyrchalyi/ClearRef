@@ -1734,12 +1734,41 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.layout_window_grips()
 
     def toggle_maximized(self):
-        if self.isMaximized():
+        screen = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        covers = self.width() >= screen.width() - 16 and self.height() >= screen.height() - 16
+        if self.isMaximized() and covers:
             self.restore_from_maximized()
-        else:
-            self.showMaximized()
+            return
+        # state flag and real size can disagree after earlier restores: start from a clean normal state
+        if self.isMaximized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMaximized)
+        self.showMaximized()
+        QTimer.singleShot(150, self.ensure_maximized_size)
+
+    def ensure_maximized_size(self):
+        if not self.isMaximized():
+            return
+        screen = (self.screen() or QApplication.primaryScreen()).availableGeometry()
+        if self.width() < screen.width() - 16 or self.height() < screen.height() - 16:
+            self.setGeometry(screen)
+        self.layout_window_grips()
 
     def set_stay_on_top(self, enabled):
+        self.settings.setValue("stay_on_top", enabled)
+        if os.name == "nt" and self.isVisible():
+            # change only the z-order flag: no window re-creation, so nothing flickers
+            try:
+                import ctypes
+                from ctypes import wintypes
+                function = ctypes.windll.user32.SetWindowPos
+                function.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, wintypes.UINT]
+                function.restype = wintypes.BOOL
+                # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+                if function(int(self.winId()), -1 if enabled else -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010):
+                    return
+            except Exception:
+                pass
         geometry = self.saveGeometry()
         state = self.windowState()
         opacity = self.windowOpacity()
@@ -1750,7 +1779,6 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             self.setWindowState(state)
             self.setWindowOpacity(opacity)
             self.show()
-        self.settings.setValue("stay_on_top", enabled)
 
     def show_opacity(self, value):
         value = max(.20, min(1.0, value))
