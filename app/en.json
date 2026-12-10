@@ -362,5 +362,16 @@
  "Скинути форматування": "Clear formatting",
  "Розмір пензлика: {width} px": "Brush size: {width} px",
  "Малюй лівою кнопкою. Палітра внизу. [ і ] — розмір пензлика. Q — режим вибору.": "Draw with the left mouse button. The palette is at the bottom. Press [ and ] change brush size. Q for selection mode.",
- "Наступний вигляд": "Next view"
+ "Наступний вигляд": "Next view",
+ "Списки": "Lists",
+ "Посилання": "Link",
+ "Адреса посилання:": "Link address:",
+ "Підігнати рамку під текст": "Fit frame to text",
+ "Щоб підігнати рамку, виділи нотатку (без редагування).": "To fit the frame, select the note (not while editing).",
+ "Маркований список": "Bulleted list",
+ "Нумерований список": "Numbered list",
+ "Список із позначками": "Checklist",
+ "Список": "List",
+ "Вирівняти по ширині": "Justify",
+ "Закреслений": "Strikethrough"
 }
