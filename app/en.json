@@ -383,5 +383,15 @@
  "Сірий": "Grey",
  "Світлий": "Light",
  "Свій колір…": "Custom colour…",
- "Малювати (увімк. / вимк.)": "Draw (on / off)"
+ "Малювати (увімк. / вимк.)": "Draw (on / off)",
+ "Шари": "Layers",
+ "На шар вище": "Bring forward",
+ "На шар нижче": "Send backward",
+ "На шар вище / нижче": "Bring forward / send backward",
+ "Овал (Shift — коло)": "Ellipse (Shift — circle)",
+ "Прямокутник (Shift — квадрат)": "Rectangle (Shift — square)",
+ "Піпетка": "Eyedropper",
+ "Піпетка: клацни на дошці, щоб узяти колір. Esc — скасувати.": "Eyedropper: click the board to take a colour. Esc to cancel.",
+ "Колір {color} узято для малювання.": "Colour {color} taken for drawing.",
+ "Піпетка (колір для малювання)": "Eyedropper (drawing colour)"
 }

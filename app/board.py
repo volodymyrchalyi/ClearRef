@@ -435,6 +435,9 @@ class BoardView(QGraphicsView):
                         Qt.KeyboardModifier.ShiftModifier):
                 self.opacity_drag = (event.globalPosition().toPoint(), self.board.windowOpacity())
                 return
+        if event.button() == LEFT and self.board.picking:
+            self.board.pick_color(event.position().toPoint())
+            return
         if event.button() == LEFT and self.board.mode:
             pixel = event.position().toPoint()
             position = self.mapToScene(pixel)
@@ -792,7 +795,8 @@ class BoardView(QGraphicsView):
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
-        if self.board.mode == "draw" and getattr(self, "brush_pos", None) is not None and self.pan is None:
+        if (self.board.mode == "draw" and not self.board.picking and getattr(self, "brush_pos", None) is not None
+                and self.pan is None):
             zoom = self.transform().m11()
             center = self.mapToScene(self.brush_pos.toPoint())
             radius = self.brush_ring_radius() / zoom
@@ -1042,6 +1046,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.loading = False
         self.job = None
         self.mode = ""
+        self.picking = False
         self.pending = None
         self.callout_draft = None
         self.callout_sizing = False
@@ -1130,6 +1135,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.color_action = self.action("Колір ліній", self.color_dialog)
         self.note_action = self.action("Нотатка", self.choose_note, "N", True)
         self.draw_action = self.action("Малювати", self.choose_draw, "D", True)
+        self.picker_action = self.action("Піпетка", self.start_picking, "P")
         self.ruler_action = self.action("Лінійка", self.choose_ruler, "R", True)
         self.fit_action = self.action("Уся дошка", self.fit_board, "Home")
         self.focus_action = self.action("До LOPA", self.focus_lopa, "F")
@@ -1217,6 +1223,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.stack_action = self.action("Скласти стосом", self.stack_photos, "Ctrl+Alt+S")
         self.front_action = self.action("На передній план", lambda: self.change_layer(True), "Up")
         self.back_action = self.action("На задній план", lambda: self.change_layer(False), "Down")
+        self.forward_action = self.action("На шар вище", lambda: self.step_layer(True), "PgUp")
+        self.backward_action = self.action("На шар нижче", lambda: self.step_layer(False), "PgDown")
         self.reset_transform_action = self.action("Скинути трансформацію", self.reset_transform, "Ctrl+Shift+T")
         self.grayscale_action = self.action("Чорно-біле", self.toggle_grayscale, "Alt+G")
         self.locked_action = self.action("Заблокувати / розблокувати", self.toggle_locked, "Alt+L")
@@ -1231,7 +1239,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
     def assign_icons(self):
         pairs = {
             "help_action": "help", "undo_action": "undo", "redo_action": "redo", "copy_action": "copy",
-            "paste_action": "paste", "note_action": "note", "draw_action": "draw", "new_action": "new",
+            "paste_action": "paste", "note_action": "note", "draw_action": "draw", "picker_action": "picker", "new_action": "new",
             "close_action": "close", "open_action": "open", "save_action": "save", "save_as_action": "save",
             "add_action": "import", "recent_action": "recent", "export_scene_action": "export",
             "export_selection_action": "export", "export_images_action": "export",
@@ -1320,11 +1328,15 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
         # Block 3: clipboard and quick creation
         menu.addActions([self.copy_action, self.paste_action, self.note_action, self.draw_action])
+        layers = self.submenu(menu, "Шари", "front")
+        layers.addActions([self.front_action, self.forward_action, self.backward_action, self.back_action])
+        layers.setEnabled(any_selected)
         menu.addSeparator()
 
         # Block 4: mode, window, canvas, images
         modes = self.submenu(menu, "Режим", "mode")
-        modes.addActions([self.selection_mode_action, self.note_action, self.draw_action, self.ruler_action])
+        modes.addActions([self.selection_mode_action, self.note_action, self.draw_action, self.picker_action,
+                          self.ruler_action])
         if card is not None and card.entry.get("camera"):
             modes.addSeparator()
             modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
@@ -1392,8 +1404,6 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         align.addActions(list(self.align_actions.values()))
         align.setEnabled(len(self.selected_photos()) >= 2)
         photos.addSeparator()
-        photos.addActions([self.front_action, self.back_action])
-        photos.addSeparator()
         photos.addActions([self.crop_action, self.reset_crop_action])
         self.crop_action.setEnabled(len(self.selected_cards(("image",))) == 1)
         self.reset_crop_action.setEnabled(any(card.entry.get("clip") for card in self.selected_cards(("image",))))
@@ -1407,7 +1417,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         for action in (self.reset_transform_action, self.flip_x_action, self.flip_y_action):
             action.setEnabled(selected)
         self.grayscale_action.setEnabled(images_selected)
-        for action in (self.front_action, self.back_action, self.locked_action):
+        for action in (self.front_action, self.forward_action, self.backward_action, self.back_action,
+                       self.locked_action):
             action.setEnabled(any_selected)
         menu.addSeparator()
 
@@ -1880,7 +1891,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.view.setFocus()
 
     def escape(self):
-        if self.inline_note is not None:
+        if self.picking:
+            self.stop_picking()
+        elif self.inline_note is not None:
             self.finish_note(commit=False)
         elif self.callout_curve_drag is not None:
             self.cancel_callout_curve()
@@ -2827,6 +2840,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.statusBar().showMessage(message, 5000)
 
     def set_mode(self, mode):
+        self.picking = False
         self.finish_note()
         self.cancel_callout_curve()
         self.mode = mode
@@ -2866,6 +2880,33 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.set_mode("note" if enabled else "")
         if enabled:
             self.statusBar().showMessage(tr("Клацни на дошці, щоб поставити нотатку."))
+
+    def start_picking(self):
+        """Eyedropper (P): the next left click on the board takes its colour as the drawing colour.
+        The current mode (e.g. drawing) stays on."""
+        self.picking = True
+        self.view.setCursor(theme.picker_cursor())
+        self.view.viewport().update()
+        self.statusBar().showMessage(tr("Піпетка: клацни на дошці, щоб узяти колір. Esc — скасувати."))
+
+    def stop_picking(self):
+        self.picking = False
+        self.view.setCursor(Qt.CursorShape.BlankCursor if self.mode == "draw" else
+                            Qt.CursorShape.CrossCursor if self.mode else Qt.CursorShape.ArrowCursor)
+        self.view.viewport().update()
+
+    def pick_color(self, pixel):
+        zoom = self.view.transform().m11()
+        point = self.view.mapToScene(pixel)
+        image = QImage(1, 1, QImage.Format.Format_ARGB32)
+        image.fill(self.scene.backgroundBrush().color())
+        painter = QPainter(image)
+        self.scene.render(painter, QRectF(0, 0, 1, 1), QRectF(point, QSizeF(1 / zoom, 1 / zoom)))
+        painter.end()
+        color = image.pixelColor(0, 0).name()
+        self.stop_picking()
+        self.set_draw_color(color)
+        self.statusBar().showMessage(tr("Колір {color} узято для малювання.", color=color), 4000)
 
     def apply_canvas_color(self, color):
         color = QColor(color)
@@ -3131,7 +3172,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_buttons = []
         light = "#e6e6e6"
         for kind, icon, label in (("free", "pencil", "Від руки"), ("line", "tool_line", "Пряма лінія"),
-                                  ("circle", "tool_circle", "Коло"), ("square", "tool_square", "Квадрат"),
+                                  ("circle", "tool_circle", "Овал (Shift — коло)"),
+                                  ("square", "tool_square", "Прямокутник (Shift — квадрат)"),
                                   ("arrow", "tool_arrow", "Стрілка"), ("camera", "tool_camera", "Камера"),
                                   ("eraser", "eraser", "Гумка")):
             if kind == "eraser":
@@ -3170,6 +3212,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_buttons.append((self.draw_width_input, "Товщина штриха"))
         self.draw_palette.addSeparator()
         self.ruler_action.setIcon(theme.icon("ruler", light))
+        self.draw_palette.addAction(self.picker_action)
         self.draw_palette.addAction(self.ruler_action)
         self.update_draw_swatch()
         self.translate_draw_palette()
@@ -3412,8 +3455,11 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             path = QPainterPath()
             delta = position - start
             if kind == "square" or kind == "circle":
-                size = max(abs(delta.x()), abs(delta.y()))
-                corner = start + QPointF(math.copysign(size, delta.x()), math.copysign(size, delta.y()))
+                # rectangle / ellipse by default; Shift (or Ctrl) makes equal sides: square / circle
+                corner = position
+                if snap:
+                    size = max(abs(delta.x()), abs(delta.y()))
+                    corner = start + QPointF(math.copysign(size, delta.x()), math.copysign(size, delta.y()))
                 rect = QRectF(start, corner).normalized()
                 if kind == "circle":
                     path.addEllipse(rect)
@@ -4437,7 +4483,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ClearRef")
     app.setApplicationDisplayName("ClearRef")
-    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "ClearRef.ico")))
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "ClearRef_app.ico")))
     app.setStyle(theme.PureRefStyle())
     app.setPalette(theme.palette())
     app.setStyleSheet(theme.STYLESHEET)
