@@ -375,5 +375,13 @@
  "Вирівняти по ширині": "Justify",
  "Закреслений": "Strikethrough",
  "Закріплено поверх усіх вікон": "Pinned on top of all windows",
- "Закріпити поверх усіх вікон": "Pin on top of all windows"
+ "Закріпити поверх усіх вікон": "Pin on top of all windows",
+ "Колір фону": "Background colour",
+ "Як у PureRef (типово)": "Like PureRef (default)",
+ "Чорний": "Black",
+ "Темно-сірий": "Dark grey",
+ "Сірий": "Grey",
+ "Світлий": "Light",
+ "Свій колір…": "Custom colour…",
+ "Малювати (увімк. / вимк.)": "Draw (on / off)"
 }

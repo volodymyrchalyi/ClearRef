@@ -42,6 +42,8 @@ FRAME_MARGIN = 7
 BELOW = -2_000_000_000
 LINK_Z = -1_000_000_000
 PIN_Z = 2_000_000_000
+CANVAS_PRESETS = (("Як у PureRef (типово)", theme.CANVAS), ("Чорний", "#000000"), ("Темно-сірий", "#2b2b2b"),
+                  ("Сірий", "#808080"), ("Світлий", "#e6e6e6"), ("Білий", "#ffffff"))
 CAMERA_WIDTH = 1.4  # camera strokes are drawn slightly heavier than ordinary lines
 
 
@@ -1080,6 +1082,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.settings = QSettings("ClearRef", "ClearRef")
         self.note_font = QTextDocument().defaultFont()
         self.grid = grid_settings.load(self.settings)
+        self.apply_canvas_color(self.settings.value("canvas_color", theme.CANVAS, type=str))
         kind = self.settings.value("draw/kind", "free", type=str)
         self.draw_kind = kind if kind in ("free", "line", "circle", "square", "arrow", "camera", "eraser") else "free"
         self.draw_width = min(max(self.settings.value("draw/width", 3, type=int), 1), 40)
@@ -1348,6 +1351,17 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         canvas.addActions([self.zoom_in_action, self.zoom_out_action, self.zoom_reset_action,
                            self.previous_view_action, self.next_view_action])
         canvas.addSeparator()
+        background = self.submenu(canvas, "Колір фону", "fill")
+        current = QColor(self.scene.backgroundBrush().color()).name()
+        for title, color in CANVAS_PRESETS:
+            item = background.addAction(tr(title))
+            item.setCheckable(True)
+            item.setChecked(current == color)
+            item.triggered.connect(lambda checked=False, value=color: self.set_canvas_color(value))
+        background.addSeparator()
+        custom = background.addAction(theme.icon("palette"), tr("Свій колір…"), self.choose_canvas_color)
+        custom.setCheckable(True)
+        custom.setChecked(current not in {color for _, color in CANVAS_PRESETS})
         grid = self.submenu(canvas, "Сітка", "grid")
         grid.addAction(self.grid_action)
         grid.addSeparator()
@@ -2082,7 +2096,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
     def restore_edit(self, state):
         self.finish_note(commit=False)
-        self.set_mode("")
+        # Undo / redo must not throw the user out of the tool they are using (e.g. drawing):
+        # the mode stays, only its half-finished gesture is dropped.
+        self.set_mode(self.mode if self.mode != "crop" else "")
         self.loading = True
         self.scene.clearSelection()
         self.view.drag_start = None
@@ -2851,6 +2867,28 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         if enabled:
             self.statusBar().showMessage(tr("Клацни на дошці, щоб поставити нотатку."))
 
+    def apply_canvas_color(self, color):
+        color = QColor(color)
+        if not color.isValid():
+            color = QColor(theme.CANVAS)
+        self.scene.setBackgroundBrush(color)
+        self.view.viewport().update()
+
+    def set_canvas_color(self, color):
+        """Canvas background, app-wide and remembered between launches. Default = PureRef's dark canvas."""
+        self.apply_canvas_color(color)
+        self.settings.setValue("canvas_color", QColor(color).name())
+
+    def choose_canvas_color(self):
+        before = QColor(self.scene.backgroundBrush().color())
+        dialog = QColorDialog(before, self)
+        dialog.setWindowTitle(tr("Колір фону"))
+        dialog.currentColorChanged.connect(self.apply_canvas_color)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selectedColor().isValid():
+            self.set_canvas_color(dialog.selectedColor().name())
+        else:
+            self.apply_canvas_color(before)
+
     def choose_draw(self, enabled):
         self.set_mode("draw" if enabled else "")
         if enabled:
@@ -3126,6 +3164,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_width_input.setSuffix(" px")
         self.draw_width_input.setValue(self.draw_width)
         self.draw_width_input.valueChanged.connect(self.set_draw_width)
+        # give the keyboard back to the board, so D, Q and Ctrl+Z keep working after typing a width
+        self.draw_width_input.editingFinished.connect(lambda: self.view.setFocus())
         self.draw_palette.addWidget(self.draw_width_input)
         self.draw_buttons.append((self.draw_width_input, "Товщина штриха"))
         self.draw_palette.addSeparator()
