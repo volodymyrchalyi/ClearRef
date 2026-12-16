@@ -159,7 +159,7 @@ class PureRefActions:
 
     # ---------- transform / look ----------
     def reset_transform(self):
-        cards = self.selected_photos()
+        cards = self.selected_transformables()
         if not cards:
             return
         before = self.edit_state()

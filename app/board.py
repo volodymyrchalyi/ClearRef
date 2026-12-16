@@ -93,7 +93,7 @@ def write_recovery(target, model):
 
 
 DRAW_PALETTE_STYLE = """
-QToolBar#drawPalette {background: #1c1c1c; border: 0; border-top: 1px solid #333; spacing: 4px; padding: 5px 8px;}
+QToolBar#drawPalette {background: #1c1c1c; border: 1px solid #3a3a3a; border-radius: 10px; spacing: 4px; padding: 5px 8px;}
 QToolBar#drawPalette QToolButton {background: transparent; border: 0; border-radius: 6px; padding: 5px; margin: 0 1px;}
 QToolBar#drawPalette QToolButton:hover {background: #333333;}
 QToolBar#drawPalette QToolButton:checked {background: #484848;}
@@ -473,7 +473,7 @@ class BoardView(QGraphicsView):
             alt = bool(mods & Qt.KeyboardModifier.AltModifier)
             shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
             if control or (alt and shift):
-                if card is not None and card.entry["type"] in ("image", "note") and card.flags() & ITEM.ItemIsMovable and not card.isSelected():
+                if card is not None and card.entry["type"] in ("image", "note", "drawing") and card.flags() & ITEM.ItemIsMovable and not card.isSelected():
                     self.board.scene.clearSelection()
                     card.setSelected(True)
                 if self.board.selected_transformables():
@@ -908,6 +908,52 @@ class OpenJob(QThread):
             self.failed.emit(str(error))
 
 
+class FloatingPalette(QToolBar):
+    """Tool palette that floats over the board next to the cursor; drag its empty area to move it."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.drag = None
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    def place_near(self, global_point):
+        area = self.parentWidget().rect()
+        self.adjustSize()
+        size = self.sizeHint()
+        self.resize(size)
+        point = self.parentWidget().mapFromGlobal(global_point)
+        if not area.contains(point):
+            point = QPoint(area.center().x(), area.bottom() - size.height() // 2 - 30)
+            x, y = point.x() - size.width() // 2, point.y()
+        else:
+            gap = 24
+            x = point.x() + gap if point.x() + gap + size.width() <= area.right() else point.x() - gap - size.width()
+            y = point.y() + gap if point.y() + gap + size.height() <= area.bottom() else point.y() - gap - size.height()
+        x = min(max(x, 8), max(8, area.right() - size.width() - 8))
+        y = min(max(y, 8), max(8, area.bottom() - size.height() - 8))
+        self.move(x, y)
+        self.raise_()
+
+    def mousePressEvent(self, event):
+        if event.button() == LEFT:
+            self.drag = event.globalPosition().toPoint() - self.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None:
+            area = self.parentWidget().rect()
+            point = event.globalPosition().toPoint() - self.drag
+            self.move(min(max(point.x(), 0), max(0, area.right() - self.width())),
+                      min(max(point.y(), 0), max(0, area.bottom() - self.height())))
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+        self.unsetCursor()
+        event.accept()
+
+
 class BoardEdit(QUndoCommand):
     def __init__(self, board, label, before, after):
         super().__init__(label)
@@ -1296,7 +1342,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         if precise is not None:
             self.add_callout_commands(menu, precise)
             menu.addSeparator()
-        selected = bool(self.selected_photos())
+        selected = bool(self.selected_transformables())
         any_selected = bool(self.selected_cards())
         images_selected = bool(self.selected_cards(("image",)))
 
@@ -1608,7 +1654,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
     def refresh_photo_actions(self):
         if hasattr(self, "flip_x_action"):
-            available = bool(self.selected_photos()) and not self.loading
+            available = bool(self.selected_transformables()) and not self.loading
             self.flip_x_action.setEnabled(available)
             self.flip_y_action.setEnabled(available)
 
@@ -1925,9 +1971,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 and item.entry["type"] == "image" and item.flags() & ITEM.ItemIsMovable]
 
     def selected_transformables(self):
-        """Photos and notes that can be scaled / rotated with the selection handles."""
+        """Photos, notes and drawings that can be scaled / rotated / flipped like photos."""
         return [item for item in self.scene.selectedItems() if isinstance(item, Card)
-                and item.entry["type"] in ("image", "note") and item.flags() & ITEM.ItemIsMovable]
+                and item.entry["type"] in ("image", "note", "drawing") and item.flags() & ITEM.ItemIsMovable]
 
     def dragged_cards(self, roots):
         branches = {}
@@ -2000,7 +2046,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.view.viewport().update()
 
     def transform_selection(self, transform, label):
-        cards = self.selected_photos()
+        cards = self.selected_transformables()
         if cards:
             before = self.edit_state()
             self.apply_photo_transform({card: card.sceneTransform() for card in cards},
@@ -2008,14 +2054,14 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             self.record_edit(before, label)
 
     def resize_photos(self):
-        if not self.selected_photos():
+        if not self.selected_transformables():
             return
         percent, ok = QInputDialog.getDouble(self, tr("Розмір фото"), tr("Масштаб від поточного розміру, %"), 100, 5, 2000, 1)
         if ok and percent != 100:
             self.transform_selection(QTransform.fromScale(percent / 100, percent / 100), tr("Змінити розмір фото"))
 
     def rotate_photos(self):
-        if not self.selected_photos():
+        if not self.selected_transformables():
             return
         angle, ok = QInputDialog.getDouble(self, tr("Поворот фото"), tr("Кут, градуси"), 0, -360, 360, 1)
         if ok and angle:
@@ -2843,7 +2889,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.picking = False
         self.finish_note()
         self.cancel_callout_curve()
-        self.mode = mode
+        previous, self.mode = self.mode, mode
         if mode != "crop" and getattr(self, "crop_preview", None) is not None:
             self.scene.removeItem(self.crop_preview)
             self.crop_preview = None
@@ -2868,6 +2914,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_action.setChecked(mode == "draw")
         self.ruler_action.setChecked(mode == "ruler")
         self.draw_palette.setVisible(mode == "draw")
+        if mode == "draw" and previous != "draw":
+            # the drawing palette appears next to the cursor at the moment drawing is switched on
+            self.draw_palette.place_near(QCursor.pos())
         self.callout_palette.setVisible(mode == "callout")
         self.view.setCursor(Qt.CursorShape.BlankCursor if mode == "draw" else
                             Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
@@ -2934,7 +2983,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.set_mode("draw" if enabled else "")
         if enabled:
             self.update_draw_swatch()
-            self.statusBar().showMessage(tr("Малюй лівою кнопкою. Палітра внизу. [ і ] — розмір пензлика. Q — режим вибору."))
+            self.statusBar().showMessage(tr("Малюй лівою кнопкою. Палітра біля курсора, її можна перетягнути. [ і ] — розмір пензлика. P — піпетка. Alt+Shift+H / V — віддзеркалити намальоване. Q — режим вибору."))
 
     def choose_ruler(self, enabled):
         self.set_mode("ruler" if enabled else "")
@@ -3161,13 +3210,12 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.view.setFocus()
 
     def make_draw_palette(self):
-        self.draw_palette = QToolBar(self)
+        self.draw_palette = FloatingPalette(self.view)
         self.draw_palette.setObjectName("drawPalette")
         self.draw_palette.setMovable(False)
         self.draw_palette.setFloatable(False)
         self.draw_palette.setIconSize(QSize(20, 20))
         self.draw_palette.setStyleSheet(DRAW_PALETTE_STYLE)
-        self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, self.draw_palette)
         tools = QActionGroup(self.draw_palette)
         self.draw_buttons = []
         light = "#e6e6e6"
