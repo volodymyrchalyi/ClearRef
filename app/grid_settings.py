@@ -11,7 +11,7 @@ from i18n import tr
 
 
 GRID_DEFAULTS = {"style": "dots", "shown_style": "dots", "step": 16, "snap": False,
-                 "dot_size": 2.2, "dot_color": "#444444", "line_width": 1.0, "line_color": "#2a2a2a"}
+                 "dot_size": 1.0, "dot_color": "#525252", "line_width": 1.0, "line_color": "#2a2a2a"}
 SETTINGS_KEY = "grid_settings"
 STYLES = (("none", "Вимкнено"), ("lines", "Лінії"), ("dots", "Точки"))
 
@@ -26,6 +26,9 @@ def clean(values):
     grid = dict(GRID_DEFAULTS)
     if not isinstance(values, dict):
         return grid
+    if values.get("dot_color") == "#444444" and values.get("dot_size") == 2.2:
+        # untouched dots of 1.12.x and older: move them to the new PureRef-like defaults
+        values = {key: value for key, value in values.items() if key not in ("dot_color", "dot_size")}
     if values.get("style") in ("none", "lines", "dots"):
         grid["style"] = values["style"]
     if values.get("shown_style") in ("lines", "dots"):

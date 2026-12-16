@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QMenu, QProxyStyle, QStyle, QStyleFactory, QStyleO
 
 
 # Colours sampled from PureRef 2 (dark preset).
-CANVAS = "#181818"
+CANVAS = "#1d1d1d"  # PureRef default canvas, sampled from a PureRef screenshot (2026-12-15)
 PANEL = "#222222"
 PANEL_EDGE = "#111111"
 HOVER = "#333333"
@@ -103,6 +103,7 @@ ICONS = {
     "crop": '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
     "next": '<path d="m9 6 6 6-6 6"/>',
     "previous": '<path d="m15 6-6 6 6 6"/>',
+    "picker": '<path d="M3.500 20.500 4 18l9-9 3 3-9 9z"/><path d="m11.500 7.500 5 5M14 10l3.200-3.200a2.100 2.100 0 0 0-3-3L11 7"/>',
     "autosave": '<path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2z"/><path d="M12 10v4l2 1"/><circle cx="12" cy="13" r="4"/>',
 }
 
@@ -134,6 +135,26 @@ def icon(name, color=ICON):
                 result.addPixmap(pixmap)
     _cache[key] = result
     return result
+
+
+def picker_cursor():
+    """Eyedropper cursor: white pipette with a dark outline, hot spot on its tip (bottom-left)."""
+    from PySide6.QtGui import QCursor
+    body = ICONS["picker"]
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-linecap="round" '
+           f'stroke-linejoin="round"><g stroke="#000000" stroke-width="3.400" stroke-opacity=".75">{body}</g>'
+           f'<g stroke="#ffffff" stroke-width="1.600">{body}</g></svg>')
+    data = QByteArray(svg.encode("utf-8"))  # keep a reference: QBuffer does not own it
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer, QByteArray(b"svg"))
+    reader.setScaledSize(QSize(48, 48))
+    image = reader.read()
+    if image.isNull():
+        return QCursor(Qt.CursorShape.CrossCursor)
+    pixmap = QPixmap.fromImage(image)
+    pixmap.setDevicePixelRatio(2)
+    return QCursor(pixmap, 3, 21)
 
 
 def palette():
