@@ -1,7 +1,7 @@
 /* Родинне дерево — пілот. Без зовнішніх бібліотек. */
 "use strict";
 
-const CARD_W = 144, CARD_H = 158, GAP = 22, SPOUSE_GAP = 12, ROW_H = 270, PH_W = 120, PH_H = 84;
+const CARD_W = 144, CARD_H = 182, GAP = 22, SPOUSE_GAP = 12, ROW_H = 300, PH_W = 108, PH_H = 108;
 const SVGNS = "http://www.w3.org/2000/svg";
 
 let DATA = null;          // увесь family.json
@@ -313,10 +313,10 @@ function render() {
     }
     g.append(ph);
     const line = (cls, y, txt, n) => { const t = sv("text", { class: cls, x: CARD_W / 2, y }); t.textContent = clip(txt, n); g.append(t); };
-    line("name", 107, p.surname || (p.given ? "" : "Без імені"), 17);
-    line("surname", 121, p.given || "", 18);
-    line("patr", 135, p.patronymic || "", 19);
-    line("years", 149, cardYears(p), 26);
+    line("name", 131, p.surname || (p.given ? "" : "Без імені"), 17);
+    line("surname", 145, p.given || "", 18);
+    line("patr", 159, p.patronymic || "", 19);
+    line("years", 173, cardYears(p), 26);
     if (VIS) {
       const hid = hiddenCount(id);
       if (hid || expanded.has(id)) {
@@ -716,7 +716,7 @@ function fillHead(p) {
   por.textContent = "";
   por.style.backgroundImage = ph && isImage(ph) ? `url("${photoUrl(ph)}")` : "";
   const cr = ph && p.dossier.photos[0].crop;
-  if (cr) { const k = 120 / cr.w; por.style.backgroundSize = `${cr.iw * k}px ${cr.ih * k}px`; por.style.backgroundPosition = `${-cr.x * k}px ${-cr.y * k}px`; }
+  if (cr) { const k = 96 / cr.w; por.style.backgroundSize = `${cr.iw * k}px ${cr.ih * k}px`; por.style.backgroundPosition = `${-cr.x * k}px ${-cr.y * k}px`; }
   else { por.style.backgroundSize = ""; por.style.backgroundPosition = ""; }
   if (!(ph && isImage(ph))) por.textContent = initials(p);
   por.onclick = () => ph && openLightbox(p, 0);
@@ -897,6 +897,18 @@ function openCrop(p, i) {
   img.src = photoUrl(ph.file);
   $("crop-cancel").onclick = () => (box.hidden = true);
 }
+function squareCrops() { // старі кадри 10:7 → квадрат: ширина = висота, центр на місці
+  let n = 0;
+  for (const id in P) for (const ph of P[id].dossier.photos || []) {
+    const c = ph.crop;
+    if (!c || c.w === c.h) continue;
+    const side = Math.min(c.h, c.iw, c.ih);
+    c.x = Math.round(Math.min(Math.max(0, c.x + (c.w - side) / 2), c.iw - side));
+    c.y = Math.round(Math.min(Math.max(0, c.y + (c.h - side) / 2), c.ih - side));
+    c.w = c.h = side; n++;
+  }
+  return n;
+}
 function closeCrop(p) { $("crop").hidden = true; markDirty(); render(); openDossier(p.id); }
 
 /* ---------- перегляд фото ---------- */
@@ -985,7 +997,7 @@ async function start() {
     S = { ...DEFAULTS, ...(DATA.settings || {}) };
     DATA.drawings = DATA.drawings || [];
     buildIndex();
-    if (fillPatronymics()) markDirty();
+    if (fillPatronymics() + squareCrops()) markDirty();
     applySettingsUi(); layout(); render(); renderDrawings();
     lastSnap = JSON.stringify(DATA);
     centerOn(DATA.root, 0.85);
