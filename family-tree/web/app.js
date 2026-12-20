@@ -16,7 +16,7 @@ const DEFAULTS = { orient: "up", bg: "#1d1d1d", grid: "dots", gridStep: 16, grid
   lineStyle: "curve", lineWidth: 2.2, father: "#4da3ff", mother: "#ff6fae", unknown: "#c8c8c8", spouse: "#d8c27a" };
 let S = { ...DEFAULTS };
 let tool = "select", drawColor = "#ff5252", drawWidth = 3;
-let history = [];
+
 let mode = "all", focusId = null, expanded = new Set(), VIS = null; // основне дерево
 
 const $ = (id) => document.getElementById(id);
@@ -461,7 +461,7 @@ function setupCanvas() {
     }
     if (!pan && tool === "erase") {
       const d = e.target.closest("#drawings > *");
-      if (d) { const i = +d.dataset.i; history.push({ op: "del", item: DATA.drawings[i], at: i }); DATA.drawings.splice(i, 1); renderDrawings(); markDirty(); }
+      if (d) { const i = +d.dataset.i; DATA.drawings.splice(i, 1); renderDrawings(); markDirty(); }
       return;
     }
     if (!pan && tool === "mark") {
@@ -509,7 +509,7 @@ function setupCanvas() {
       const d = drag.draw;
       if (d.pts.length > 1) {
         d.pts = d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
-        DATA.drawings.push(d); history.push({ op: "add", item: d }); renderDrawings(); markDirty();
+        DATA.drawings.push(d); renderDrawings(); markDirty();
       }
     } else if (drag.id && drag.moved) {
       const p = POS[drag.id];
@@ -554,18 +554,12 @@ function askText(cx, cy, w) {
     if (closed) return; closed = true;
     if (ok && inp.value.trim()) {
       const d = { type: "text", color: drawColor, width: drawWidth, size: 12 + drawWidth * 3, text: inp.value.trim(), pts: [[Math.round(w.x), Math.round(w.y)]] };
-      DATA.drawings.push(d); history.push({ op: "add", item: d }); renderDrawings(); markDirty();
+      DATA.drawings.push(d); renderDrawings(); markDirty();
     }
     inp.remove();
   };
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); e.stopPropagation(); });
   inp.addEventListener("blur", () => done(true));
-}
-function undo() {
-  const h = history.pop(); if (!h) return;
-  if (h.op === "add") { const i = DATA.drawings.indexOf(h.item); if (i >= 0) DATA.drawings.splice(i, 1); }
-  else DATA.drawings.splice(h.at, 0, h.item);
-  renderDrawings(); markDirty();
 }
 const SWATCHES = ["#ff5252", "#ffd740", "#69f0ae", "#40c4ff", "#ea80fc", "#ffffff"];
 const WIDTHS = [2, 3, 5, 8];
@@ -587,6 +581,7 @@ function setupToolbox() {
   });
   $("btn-width").onclick = () => { drawWidth = WIDTHS[(WIDTHS.indexOf(drawWidth) + 1) % WIDTHS.length]; $("btn-width").textContent = drawWidth + "px"; };
   $("btn-undo").onclick = undo;
+  $("btn-redo").onclick = redo;
   $("btn-settings").onclick = () => ($("settings").hidden = !$("settings").hidden);
   $("btn-close-settings").onclick = () => ($("settings").hidden = true);
   $("btn-reset-settings").onclick = () => { S = { ...DEFAULTS }; DATA.settings = { ...S }; applySettingsUi(); relayoutKeep(); markDirty(); };
@@ -609,7 +604,33 @@ function relayoutKeep() { layout(); render(); }
 
 /* ---------- збереження ---------- */
 function setStatus(t, err) { const s = $("status"); s.textContent = t; s.classList.toggle("err", !!err); }
+let undoStack = [], redoStack = [], lastSnap = null, snapTimer = null;
+function snapshot() { // фіксує поточний стан як крок історії
+  clearTimeout(snapTimer); snapTimer = null;
+  const cur = JSON.stringify(DATA);
+  if (lastSnap !== null && cur !== lastSnap) { undoStack.push(lastSnap); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
+  lastSnap = cur;
+}
+function restore(json) {
+  DATA = JSON.parse(json); P = DATA.people; F = DATA.families; DATA.drawings = DATA.drawings || [];
+  S = { ...DEFAULTS, ...(DATA.settings || {}) };
+  lastSnap = json;
+  buildIndex(); applySettingsUi(); layout(); render(); renderDrawings();
+  if (selected && P[selected]) openDossier(selected); else if (!$("dossier").hidden) closeDossier();
+  clearTimeout(saveTimer); saveTimer = setTimeout(save, 600); setStatus("Є зміни…");
+}
+function undo() {
+  snapshot();
+  if (!undoStack.length) return setStatus("Нема що скасовувати");
+  redoStack.push(lastSnap); restore(undoStack.pop());
+}
+function redo() {
+  snapshot();
+  if (!redoStack.length) return setStatus("Нема що повертати");
+  undoStack.push(lastSnap); restore(redoStack.pop());
+}
 function markDirty() {
+  clearTimeout(snapTimer); snapTimer = setTimeout(snapshot, 700);
   setStatus("Є зміни…");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 1000);
@@ -890,7 +911,8 @@ function setupUi() {
     if (e.key === "Escape") { if (!$("lightbox").hidden) $("lightbox").hidden = true; else if (!typing) closeDossier(); }
     if (!$("lightbox").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight")) (e.key === "ArrowLeft" ? $("lb-prev") : $("lb-next")).click();
     if (typing) return;
-    if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "я")) { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "z" || e.key === "я" || e.key === "Z")) { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === "y" || e.key === "н" || (e.shiftKey && (e.key === "Z" || e.key === "z")))) { e.preventDefault(); redo(); return; }
     if (e.key === "Escape") { setTool("select"); $("settings").hidden = true; }
     const TK = { v: "select", м: "select", b: "pen", и: "pen", r: "rect", к: "rect", e: "ellipse", у: "ellipse", a: "arrow", ф: "arrow", t: "text", е: "text", m: "mark", ь: "mark", x: "erase", ч: "erase" };
     if (!e.ctrlKey && !e.metaKey && TK[e.key.toLowerCase()]) { setTool(TK[e.key.toLowerCase()]); return; }
@@ -915,6 +937,7 @@ async function start() {
     buildIndex();
     if (fillPatronymics()) markDirty();
     applySettingsUi(); layout(); render(); renderDrawings();
+    lastSnap = JSON.stringify(DATA);
     centerOn(DATA.root, 0.85);
     setStatus(Object.keys(P).length + " людей · дані: " + j.data_dir);
   } catch (e) {
