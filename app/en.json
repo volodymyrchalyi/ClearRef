@@ -393,5 +393,6 @@
  "Піпетка: клацни на дошці, щоб узяти колір. Esc — скасувати.": "Eyedropper: click the board to take a colour. Esc to cancel.",
  "Колір {color} узято для малювання.": "Colour {color} taken for drawing.",
  "Піпетка (колір для малювання)": "Eyedropper (drawing colour)",
- "Малюй лівою кнопкою. Палітра біля курсора, її можна перетягнути. [ і ] — розмір пензлика. P — піпетка. Alt+Shift+H / V — віддзеркалити намальоване. Q — режим вибору.": "Draw with the left button. The palette sits next to the cursor; drag it to move. [ and ] change the brush size. P is the eyedropper. Alt+Shift+H / V flip the drawing. Q switches to selection."
+ "Малюй лівою кнопкою. Палітра біля курсора, її можна перетягнути. [ і ] — розмір пензлика. P — піпетка. Alt+Shift+H / V — віддзеркалити намальоване. Q — режим вибору.": "Draw with the left button. The palette sits next to the cursor; drag it to move. [ and ] change the brush size. P is the eyedropper. Alt+Shift+H / V flip the drawing. Q switches to selection.",
+ "Хрестик X": "Cross X"
 }

@@ -126,8 +126,18 @@ class PureRefActions:
         cards = self.selected_cards()
         if not cards:
             return
-        values = [card.entry["z"] for card in self.cards.values()]
         before = self.edit_state()
+        if front:
+            # A drawing or note pinned to a photo can only rise within that photo. To bring it above
+            # every picture, unpin it from the photo and keep it exactly where it is on screen.
+            for card in cards:
+                if card.parentItem() is not None and card.entry["type"] != "image":
+                    matrix = card.sceneTransform()
+                    card.setParentItem(None)
+                    card.setPos(0, 0)
+                    card.setTransform(matrix)
+                    card.entry["parent"] = None
+        values = [card.entry["z"] for card in self.cards.values()]
         edge = (max(values) if front else min(values)) if values else 0
         for number, card in enumerate(sorted(cards, key=lambda card: card.entry["z"]), 1):
             card.entry["z"] = edge + number if front else edge - len(cards) - 1 + number

@@ -915,6 +915,13 @@ class FloatingPalette(QToolBar):
         super().__init__(parent)
         self.drag = None
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCursor(Qt.CursorShape.ArrowCursor)  # a normal arrow over the palette, not the brush
+
+    def enterEvent(self, event):
+        view = self.parentWidget()
+        view.brush_pos = None  # hide the brush outline while the pointer is on the palette
+        view.viewport().update()
+        super().enterEvent(event)
 
     def place_near(self, global_point):
         area = self.parentWidget().rect()
@@ -950,7 +957,7 @@ class FloatingPalette(QToolBar):
 
     def mouseReleaseEvent(self, event):
         self.drag = None
-        self.unsetCursor()
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         event.accept()
 
 
@@ -1135,7 +1142,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.grid = grid_settings.load(self.settings)
         self.apply_canvas_color(self.settings.value("canvas_color", theme.CANVAS, type=str))
         kind = self.settings.value("draw/kind", "free", type=str)
-        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "arrow", "camera", "eraser") else "free"
+        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "cross", "arrow", "camera", "eraser") else "free"
         self.draw_width = min(max(self.settings.value("draw/width", 3, type=int), 1), 40)
         self.draw_color = self.settings.value("draw/color", "", type=str) or None
         ui_size = self.settings.value("interface_font_size", 0, type=int)
@@ -3222,6 +3229,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         for kind, icon, label in (("free", "pencil", "Від руки"), ("line", "tool_line", "Пряма лінія"),
                                   ("circle", "tool_circle", "Овал (Shift — коло)"),
                                   ("square", "tool_square", "Прямокутник (Shift — квадрат)"),
+                                  ("cross", "tool_cross", "Хрестик X"),
                                   ("arrow", "tool_arrow", "Стрілка"), ("camera", "tool_camera", "Камера"),
                                   ("eraser", "eraser", "Гумка")):
             if kind == "eraser":
@@ -3513,6 +3521,15 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                     path.addEllipse(rect)
                 else:
                     path.addRect(rect)
+            elif kind == "cross":
+                # an even X: always equal arms (square bounds), drawn from the start corner
+                size = max(abs(delta.x()), abs(delta.y()))
+                corner = start + QPointF(math.copysign(size, delta.x() or 1), math.copysign(size, delta.y() or 1))
+                rect = QRectF(start, corner).normalized()
+                path.moveTo(rect.topLeft())
+                path.lineTo(rect.bottomRight())
+                path.moveTo(rect.topRight())
+                path.lineTo(rect.bottomLeft())
             else:
                 length = math.hypot(delta.x(), delta.y())
                 if length > 0:
@@ -3566,7 +3583,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         strokes = [{"path": encode_path(transform.map(part)), "width": stroke_width,
                     "color": color, "fill": index == 1} for index, part in enumerate(paths)]
         if editing is None:
-            card = self.new_annotation("drawing", start, parent=parent, marker=kind in ("circle", "square"),
+            card = self.new_annotation("drawing", start, parent=parent, marker=kind in ("circle", "square", "cross"),
                                        camera=kind == "camera", strokes=strokes)
         else:
             card = editing

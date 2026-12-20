@@ -41,6 +41,7 @@ ICONS = {
     "tool_line": '<path d="M5 19 19 5"/>',
     "tool_circle": '<circle cx="12" cy="12" r="8"/>',
     "tool_square": '<rect x="4.5" y="4.5" width="15" height="15" rx="1.5"/>',
+    "tool_cross": '<path d="M5.500 5.500 18.500 18.500M18.500 5.500 5.500 18.500"/>',
     "tool_arrow": '<path d="M5 19 19 5"/><path d="M9 5h10v10"/>',
     "tool_camera": '<path d="M4 20 12 12"/><path d="M5 5l7 7 7-7"/><rect x="9.5" y="9.5" width="5" height="5" fill="#cfcfcf"/>',
     "eraser": '<path d="M19 20H8.5l-4.2-4.2a1.5 1.5 0 0 1 0-2.1L13.700 4.300a1.500 1.500 0 0 1 2.100 0l4.200 4.200a1.500 1.500 0 0 1 0 2.100L11 19.500"/><path d="m7 11 6 6"/>',
