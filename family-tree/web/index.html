@@ -104,6 +104,14 @@
   <button id="lb-next" class="lb-nav">›</button>
 </div>
 
+<div id="crop" hidden>
+  <div class="crop-title">Перетягни рамку, щоб вибрати кадр для картки. Кутик унизу праворуч змінює розмір. Оригінал фото не змінюється.</div>
+  <div id="crop-area"><img id="crop-img" alt=""><div id="crop-frame"><div id="crop-handle"></div></div></div>
+  <div class="row" style="margin-top:12px; gap:10px">
+    <button id="crop-reset">Без обрізки</button><button id="crop-cancel">Скасувати</button><button id="crop-ok" class="primary">Зберегти кадр</button>
+  </div>
+</div>
+
 <input id="file-input" type="file" accept="image/*,.pdf" multiple hidden>
 <script src="app.js"></script>
 </body>

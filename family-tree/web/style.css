@@ -93,7 +93,7 @@ textarea { resize: vertical; min-height: 70px; }
 .d-head { display: flex; gap: 14px; padding: 16px; border-bottom: 1px solid var(--line); position: relative; }
 .d-head h1 { font-size: 20px; margin: 4px 0 2px; padding-right: 30px; }
 #d-close { position: absolute; top: 10px; right: 10px; }
-.portrait { width: 92px; height: 92px; border-radius: 12px; background: #3a3a3a center/cover no-repeat; flex: none;
+.portrait { width: 120px; height: 84px; border-radius: 12px; background: #3a3a3a center/cover no-repeat; flex: none;
   display: flex; align-items: center; justify-content: center; font-size: 34px; font-weight: 600; cursor: pointer; }
 .d-body { overflow: auto; padding: 4px 16px 40px; }
 details.sec { border-bottom: 1px solid var(--line); padding: 8px 0; }
@@ -134,3 +134,10 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 .node .exp rect { fill: #111c; stroke: var(--accent); stroke-width: 1.2; }
 .node .exp text { fill: #bff5d2; font-size: 12px; font-weight: 700; }
 .node .exp:hover rect { fill: var(--accent2); }
+#crop { position: fixed; inset: 0; background: #000d; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.crop-title { color: #ccc; margin-bottom: 10px; }
+#crop-area { position: relative; user-select: none; }
+#crop-img { display: block; }
+#crop-frame { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px #000a; cursor: move; touch-action: none; }
+#crop-handle { position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; background: var(--accent); border-radius: 4px; cursor: nwse-resize; }
+#crop-area { overflow: hidden; }

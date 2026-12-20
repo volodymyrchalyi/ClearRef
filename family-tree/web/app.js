@@ -302,7 +302,12 @@ function render() {
     const ph = sv("g", { transform: `translate(${(CARD_W - PH_W) / 2},6)` });
     ph.append(sv("rect", { class: "avatar", width: PH_W, height: PH_H, rx: 8 }));
     if (photo && isImage(photo)) {
-      ph.append(sv("image", { href: photoUrl(photo), width: PH_W, height: PH_H, preserveAspectRatio: "xMidYMin slice", "clip-path": "url(#clip-photo)" }));
+      const cr = p.dossier.photos[0].crop;
+      if (cr) { // обрізаний кадр: показуємо лише вибрану область оригіналу
+        const box = sv("svg", { width: PH_W, height: PH_H, viewBox: `${cr.x} ${cr.y} ${cr.w} ${cr.h}`, preserveAspectRatio: "xMidYMid slice" });
+        box.append(sv("image", { href: photoUrl(photo), width: cr.iw, height: cr.ih }));
+        const wrap = sv("g", { "clip-path": "url(#clip-photo)" }); wrap.append(box); ph.append(wrap);
+      } else ph.append(sv("image", { href: photoUrl(photo), width: PH_W, height: PH_H, preserveAspectRatio: "xMidYMin slice", "clip-path": "url(#clip-photo)" }));
     } else {
       const t = sv("text", { class: "ini", x: PH_W / 2, y: PH_H / 2 + 9 }); t.textContent = initials(p); ph.append(t);
     }
@@ -710,6 +715,9 @@ function fillHead(p) {
   const por = $("d-portrait"), ph = mainPhoto(p);
   por.textContent = "";
   por.style.backgroundImage = ph && isImage(ph) ? `url("${photoUrl(ph)}")` : "";
+  const cr = ph && p.dossier.photos[0].crop;
+  if (cr) { const k = 120 / cr.w; por.style.backgroundSize = `${cr.iw * k}px ${cr.ih * k}px`; por.style.backgroundPosition = `${-cr.x * k}px ${-cr.y * k}px`; }
+  else { por.style.backgroundSize = ""; por.style.backgroundPosition = ""; }
   if (!(ph && isImage(ph))) por.textContent = initials(p);
   por.onclick = () => ph && openLightbox(p, 0);
 }
@@ -777,12 +785,16 @@ function secPhotos(p) {
     const d = el("div", { class: "ph", title: ph.file, style: isImage(ph.file) ? `background-image:url("${photoUrl(ph.file)}")` : "" });
     d.addEventListener("click", () => openLightbox(p, i));
     if (i === 0) d.append(el("span", { class: "main", text: "головне" }));
+    if (isImage(ph.file)) d.append(el("button", { class: "x", style: "left:3px;right:auto;top:3px", text: "✂", title: "Обрізати кадр для картки (оригінал не змінюється)",
+      onclick: (e) => { e.stopPropagation(); openCrop(p, i); } }));
     else d.append(el("button", { class: "x", text: "★", title: "Зробити головним", onclick: (e) => { e.stopPropagation(); photos.unshift(...photos.splice(i, 1)); markDirty(); openDossier(p.id); } }));
     d.append(el("button", { class: "x", style: "right:3px;left:auto;top:auto;bottom:3px", text: "✕", title: "Прибрати з досьє (файл лишається на диску)",
       onclick: (e) => { e.stopPropagation(); photos.splice(i, 1); markDirty(); openDossier(p.id); } }));
     return d;
   }));
-  return sec("Фото", photos.length, photos.length > 0, grid, el("button", { text: "+ Додати фото чи документ", onclick: () => pickFiles(p) }));
+  return sec("Фото", photos.length, photos.length > 0, grid, el("div", { class: "row" },
+    el("button", { text: "+ Додати фото чи документ", onclick: () => pickFiles(p) }),
+    photos.length && isImage(photos[0].file) ? el("button", { text: "✂ Кадр для картки", onclick: () => openCrop(p, 0) }) : null));
 }
 function secMemories(p) {
   const mems = p.dossier.memories;
@@ -851,6 +863,42 @@ async function uploadFiles(files) {
   markDirty(); openDossier(p.id);
 }
 
+/* ---------- обрізка прев'ю ---------- */
+function openCrop(p, i) {
+  const ph = p.dossier.photos[i];
+  const box = $("crop"), img = $("crop-img"), fr = $("crop-frame");
+  box.hidden = false;
+  img.onload = () => {
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const sc = Math.min((innerWidth * 0.8) / iw, (innerHeight * 0.72) / ih, 1);
+    img.style.width = iw * sc + "px"; img.style.height = ih * sc + "px";
+    const A = PH_W / PH_H; // пропорція картки
+    let c = ph.crop && ph.crop.iw === iw ? { ...ph.crop } : null;
+    if (!c) { let w = iw, h = w / A; if (h > ih) { h = ih; w = h * A; } c = { x: (iw - w) / 2, y: 0, w, h }; }
+    const show = () => { fr.style.left = c.x * sc + "px"; fr.style.top = c.y * sc + "px"; fr.style.width = c.w * sc + "px"; fr.style.height = c.h * sc + "px"; };
+    show();
+    let drag = null;
+    fr.onpointerdown = (e) => { drag = { mode: e.target.id === "crop-handle" ? "size" : "move", sx: e.clientX, sy: e.clientY, c0: { ...c } }; fr.setPointerCapture(e.pointerId); e.preventDefault(); };
+    fr.onpointermove = (e) => {
+      if (!drag) return;
+      const dx = (e.clientX - drag.sx) / sc, dy = (e.clientY - drag.sy) / sc, c0 = drag.c0;
+      if (drag.mode === "move") { c.x = Math.min(Math.max(0, c0.x + dx), iw - c.w); c.y = Math.min(Math.max(0, c0.y + dy), ih - c.h); }
+      else {
+        let w = Math.max(40, c0.w + Math.max(dx, dy * A));
+        w = Math.min(w, iw - c0.x, (ih - c0.y) * A);
+        c.w = w; c.h = w / A;
+      }
+      show();
+    };
+    fr.onpointerup = () => (drag = null);
+    $("crop-ok").onclick = () => { ph.crop = { x: Math.round(c.x), y: Math.round(c.y), w: Math.round(c.w), h: Math.round(c.h), iw, ih }; closeCrop(p); };
+    $("crop-reset").onclick = () => { delete ph.crop; closeCrop(p); };
+  };
+  img.src = photoUrl(ph.file);
+  $("crop-cancel").onclick = () => (box.hidden = true);
+}
+function closeCrop(p) { $("crop").hidden = true; markDirty(); render(); openDossier(p.id); }
+
 /* ---------- перегляд фото ---------- */
 function openLightbox(p, i) {
   lbList = p.dossier.photos.filter((x) => isImage(x.file)); lbIdx = Math.max(0, Math.min(i, lbList.length - 1));
@@ -909,6 +957,7 @@ function setupUi() {
   $("lb-next").onclick = (e) => { e.stopPropagation(); lbIdx = (lbIdx + 1) % lbList.length; showLb(); };
   document.addEventListener("keydown", (e) => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (e.key === "Escape" && !$("crop").hidden) { $("crop").hidden = true; return; }
     if (e.key === "Escape") { if (!$("lightbox").hidden) $("lightbox").hidden = true; else if (!typing) closeDossier(); }
     if (!$("lightbox").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight")) (e.key === "ArrowLeft" ? $("lb-prev") : $("lb-next")).click();
     if (typing) return;
