@@ -140,5 +140,13 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 #crop-area { position: relative; user-select: none; }
 #crop-img { display: block; }
 #crop-frame { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px #000a; cursor: move; touch-action: none; }
-#crop-handle { position: absolute; right: -8px; bottom: -8px; width: 16px; height: 16px; background: var(--accent); border-radius: 4px; cursor: nwse-resize; }
+#crop-frame .hd { position: absolute; width: 16px; height: 16px; background: var(--accent); border: 2px solid #0b2; border-radius: 4px; }
+#crop-frame .nw { left: -1px; top: -1px; cursor: nwse-resize; } #crop-frame .se { right: -1px; bottom: -1px; cursor: nwse-resize; }
+#crop-frame .ne { right: -1px; top: -1px; cursor: nesw-resize; } #crop-frame .sw { left: -1px; bottom: -1px; cursor: nesw-resize; }
+#crop-frame .n { left: calc(50% - 8px); top: -1px; cursor: ns-resize; } #crop-frame .s { left: calc(50% - 8px); bottom: -1px; cursor: ns-resize; }
+#crop-frame .w { top: calc(50% - 8px); left: -1px; cursor: ew-resize; } #crop-frame .e { top: calc(50% - 8px); right: -1px; cursor: ew-resize; }
 #crop-area { overflow: hidden; }
+#crop-img { outline: 1px solid #333; }
+.photos .ph .star { position: absolute; left: 3px; top: 3px; padding: 0 6px; font-size: 15px; line-height: 20px; background: #000a; color: #ddd; border-color: transparent; }
+.photos .ph .star.on { color: #ffd54a; }
+.photos .ph .star:hover { color: #ffd54a; border-color: #ffd54a; }

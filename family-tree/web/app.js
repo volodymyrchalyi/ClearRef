@@ -798,12 +798,13 @@ function secPhotos(p) {
   const grid = el("div", { class: "photos" }, ...photos.map((ph, i) => {
     const d = el("div", { class: "ph", title: ph.file, style: isImage(ph.file) ? `background-image:url("${photoUrl(ph.file)}")` : "" });
     d.addEventListener("click", () => openLightbox(p, i));
-    if (i === 0) d.append(el("span", { class: "main", text: "головне" }));
     const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+    if (isImage(ph.file)) d.append(el("button", { class: "star" + (i === 0 ? " on" : ""), text: i === 0 ? "★" : "☆",
+      title: i === 0 ? "Головне фото (на картці)" : "Зробити головним (показувати на картці)",
+      onclick: stop(() => { if (i > 0) { photos.unshift(...photos.splice(i, 1)); markDirty(); render(); openDossier(p.id); } }) }));
     d.append(el("div", { class: "tb" },
       isImage(ph.file) ? el("button", { text: "✂", title: "Обрізати кадр для картки (оригінал не змінюється)", onclick: stop(() => openCrop(p, i)) }) : null,
       el("button", { text: "⧉", title: "Копіювати, щоб вставити іншій людині (Ctrl+C)", onclick: stop(() => copyPhoto(ph, p.id)) }),
-      i > 0 ? el("button", { text: "★", title: "Зробити головним", onclick: stop(() => { photos.unshift(...photos.splice(i, 1)); markDirty(); render(); openDossier(p.id); }) }) : null,
       el("button", { text: "✕", title: "Прибрати з досьє (файл лишається на диску)", onclick: stop(() => { photos.splice(i, 1); markDirty(); render(); openDossier(p.id); }) }),
     ));
     return d;
@@ -896,16 +897,21 @@ function openCrop(p, i) {
     const show = () => { fr.style.left = c.x * sc + "px"; fr.style.top = c.y * sc + "px"; fr.style.width = c.w * sc + "px"; fr.style.height = c.h * sc + "px"; };
     show();
     let drag = null;
-    fr.onpointerdown = (e) => { drag = { mode: e.target.id === "crop-handle" ? "size" : "move", sx: e.clientX, sy: e.clientY, c0: { ...c } }; fr.setPointerCapture(e.pointerId); e.preventDefault(); };
+    fr.onpointerdown = (e) => { drag = { h: e.target.dataset.h || "move", sx: e.clientX, sy: e.clientY, c0: { ...c } }; fr.setPointerCapture(e.pointerId); e.preventDefault(); };
     fr.onpointermove = (e) => {
       if (!drag) return;
-      const dx = (e.clientX - drag.sx) / sc, dy = (e.clientY - drag.sy) / sc, c0 = drag.c0;
-      if (drag.mode === "move") { c.x = Math.min(Math.max(0, c0.x + dx), iw - c.w); c.y = Math.min(Math.max(0, c0.y + dy), ih - c.h); }
-      else {
-        let w = Math.max(40, c0.w + Math.max(dx, dy * A));
-        w = Math.min(w, iw - c0.x, (ih - c0.y) * A);
-        c.w = w; c.h = w / A;
-      }
+      const dx = (e.clientX - drag.sx) / sc, dy = (e.clientY - drag.sy) / sc, c0 = drag.c0, h = drag.h;
+      if (h === "move") { c.x = Math.min(Math.max(0, c0.x + dx), iw - c.w); c.y = Math.min(Math.max(0, c0.y + dy), ih - c.h); show(); return; }
+      // квадрат тягнеться за будь-який кут чи сторону; протилежний бік стоїть на місці
+      const sx = h.includes("e") ? 1 : h.includes("w") ? -1 : 0, sy = h.includes("s") ? 1 : h.includes("n") ? -1 : 0;
+      let size = sx && sy ? c0.w + Math.max(sx * dx, sy * dy) : sx ? c0.w + sx * dx : c0.w + sy * dy;
+      const cx = c0.x + c0.w / 2, cy = c0.y + c0.h / 2;
+      const limX = sx > 0 ? iw - c0.x : sx < 0 ? c0.x + c0.w : 2 * Math.min(cx, iw - cx);
+      const limY = sy > 0 ? ih - c0.y : sy < 0 ? c0.y + c0.h : 2 * Math.min(cy, ih - cy);
+      size = Math.max(30, Math.min(size, limX, limY));
+      c.w = c.h = size;
+      c.x = sx > 0 ? c0.x : sx < 0 ? c0.x + c0.w - size : cx - size / 2;
+      c.y = sy > 0 ? c0.y : sy < 0 ? c0.y + c0.h - size : cy - size / 2;
       show();
     };
     fr.onpointerup = () => (drag = null);
