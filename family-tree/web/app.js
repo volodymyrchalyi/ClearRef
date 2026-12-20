@@ -811,7 +811,7 @@ function secPhotos(p) {
   }));
   const canPaste = photoClip && photoClip.from !== p.id && !photos.some((x) => x.file === photoClip.file);
   return sec("Фото", photos.length, photos.length > 0 || canPaste, grid, el("div", { class: "row", style: "flex-wrap:wrap" },
-    el("button", { text: "+ Додати фото чи документ", onclick: () => pickFiles(p) }),
+    el("button", { text: "+ Додати фото чи документ", title: "Або просто перетягни файли сюди чи на картку людини", onclick: () => pickFiles(p) }),
     canPaste ? el("button", { class: "primary", text: "📋 Вставити фото", title: photoClip.file, onclick: () => pastePhoto(p) }) : null,
     photos.length && isImage(photos[0].file) ? el("button", { text: "✂ Кадр для картки", onclick: () => openCrop(p, 0) }) : null));
 }
@@ -868,8 +868,10 @@ function secSource(p) {
 /* ---------- файли ---------- */
 let pickFor = null;
 function pickFiles(p) { pickFor = p; $("file-input").value = ""; $("file-input").click(); }
-async function uploadFiles(files) {
-  const p = pickFor; if (!p) return;
+async function uploadFiles(files, target) {
+  const p = target || pickFor; if (!p) return;
+  files = files.filter((f) => /^image\//.test(f.type) || /\.(pdf|jpe?g|png|gif|webp|bmp|tiff?|heic)$/i.test(f.name));
+  if (!files.length) { setStatus("Можна перетягувати тільки фото чи PDF", true); return; }
   for (const f of files) {
     setStatus("Завантажую " + f.name + "…");
     try {
@@ -880,6 +882,42 @@ async function uploadFiles(files) {
     } catch (e) { setStatus("Не вдалося додати " + f.name, true); }
   }
   markDirty(); openDossier(p.id);
+}
+
+/* ---------- перетягування файлів ---------- */
+function hasFiles(e) { return [...(e.dataTransfer?.types || [])].includes("Files"); }
+function setupFileDrop() {
+  const dos = $("dossier"), svg = $("stage");
+  let overCard = null;
+  const clearCard = () => { if (overCard) overCard.classList.remove("drop"); overCard = null; };
+  window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener("drop", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  dos.addEventListener("dragover", (e) => {
+    if (!hasFiles(e) || !selected) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = "copy"; dos.classList.add("drop");
+  });
+  dos.addEventListener("dragleave", (e) => { if (!dos.contains(e.relatedTarget)) dos.classList.remove("drop"); });
+  dos.addEventListener("drop", (e) => {
+    if (!hasFiles(e) || !selected) return;
+    e.preventDefault(); e.stopPropagation(); dos.classList.remove("drop");
+    uploadFiles([...e.dataTransfer.files], P[selected]);
+  });
+  svg.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    const node = e.target.closest && e.target.closest(".node");
+    if (node !== overCard) { clearCard(); if (node) { overCard = node; node.classList.add("drop"); } }
+    if (node) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
+  });
+  svg.addEventListener("dragleave", (e) => { if (!svg.contains(e.relatedTarget)) clearCard(); });
+  svg.addEventListener("drop", (e) => {
+    const node = e.target.closest && e.target.closest(".node");
+    clearCard();
+    if (!hasFiles(e) || !node) return;
+    e.preventDefault(); e.stopPropagation();
+    const id = node.dataset.id;
+    openDossier(id);
+    uploadFiles([...e.dataTransfer.files], P[id]);
+  });
 }
 
 /* ---------- обрізка прев'ю ---------- */
@@ -988,6 +1026,7 @@ function setupUi() {
   };
   $("d-close").onclick = closeDossier;
   $("file-input").addEventListener("change", (e) => uploadFiles([...e.target.files]));
+  setupFileDrop();
   $("lightbox").addEventListener("click", (e) => { if (e.target.id === "lightbox" || e.target.id === "lb-img") $("lightbox").hidden = true; });
   $("lb-prev").onclick = (e) => { e.stopPropagation(); lbIdx = (lbIdx - 1 + lbList.length) % lbList.length; showLb(); };
   $("lb-next").onclick = (e) => { e.stopPropagation(); lbIdx = (lbIdx + 1) % lbList.length; showLb(); };

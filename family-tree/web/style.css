@@ -150,3 +150,7 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 .photos .ph .star { position: absolute; left: 3px; top: 3px; padding: 0 6px; font-size: 15px; line-height: 20px; background: #000a; color: #ddd; border-color: transparent; }
 .photos .ph .star.on { color: #ffd54a; }
 .photos .ph .star:hover { color: #ffd54a; border-color: #ffd54a; }
+#dossier.drop { outline: 3px dashed #3fb96b; outline-offset: -6px; }
+#dossier.drop::after { content: "Відпусти, щоб додати фото"; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  background: #1f7a45; color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 15px; pointer-events: none; }
+.node.drop .card { stroke: #3fb96b !important; stroke-width: 4px !important; }
