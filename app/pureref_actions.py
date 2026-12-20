@@ -126,8 +126,18 @@ class PureRefActions:
         cards = self.selected_cards()
         if not cards:
             return
-        values = [card.entry["z"] for card in self.cards.values()]
         before = self.edit_state()
+        if front:
+            # A drawing or note pinned to a photo can only rise within that photo. To bring it above
+            # every picture, unpin it from the photo and keep it exactly where it is on screen.
+            for card in cards:
+                if card.parentItem() is not None and card.entry["type"] != "image":
+                    matrix = card.sceneTransform()
+                    card.setParentItem(None)
+                    card.setPos(0, 0)
+                    card.setTransform(matrix)
+                    card.entry["parent"] = None
+        values = [card.entry["z"] for card in self.cards.values()]
         edge = (max(values) if front else min(values)) if values else 0
         for number, card in enumerate(sorted(cards, key=lambda card: card.entry["z"]), 1):
             card.entry["z"] = edge + number if front else edge - len(cards) - 1 + number
@@ -135,9 +145,31 @@ class PureRefActions:
         self.apply_lopa_layer()
         self.record_edit(before, tr("На передній план") if front else tr("На задній план"))
 
+    def step_layer(self, up):
+        """Move the selection one layer up or down among its siblings (cards with the same parent)."""
+        chosen = set(self.selected_cards())
+        if not chosen:
+            return
+        before = self.edit_state()
+        parents = {card.parentItem() for card in chosen}
+        for parent in parents:
+            order = sorted((card for card in self.cards.values() if card.parentItem() is parent),
+                           key=lambda card: card.entry["z"])
+            base = order[0].entry["z"]
+            indexes = range(len(order) - 2, -1, -1) if up else range(1, len(order))
+            for index in indexes:
+                other = index + 1 if up else index - 1
+                if order[index] in chosen and order[other] not in chosen:
+                    order[index], order[other] = order[other], order[index]
+            for number, card in enumerate(order):
+                card.entry["z"] = base + number
+                card.setZValue(card.entry["z"])
+        self.apply_lopa_layer()
+        self.record_edit(before, tr("На шар вище") if up else tr("На шар нижче"))
+
     # ---------- transform / look ----------
     def reset_transform(self):
-        cards = self.selected_photos()
+        cards = self.selected_transformables()
         if not cards:
             return
         before = self.edit_state()
@@ -334,12 +366,12 @@ def shortcut_summary():
         ("Ctrl+P", "Розкласти оптимально"), ("Ctrl+Alt+N / A / R", "Розкласти за назвою / порядком / випадково"),
         ("Ctrl+Alt+S", "Скласти стосом"),
         ("Ctrl+Alt+← → ↑ ↓", "Нормалізувати висоту / ширину / розмір / масштаб"),
-        ("Ctrl+← → ↑ ↓", "Вирівняти краї"), ("↑ / ↓", "На передній / задній план"),
+        ("Ctrl+← → ↑ ↓", "Вирівняти краї"), ("↑ / ↓", "На передній / задній план"), ("PgUp / PgDn", "На шар вище / нижче"),
         ("Ctrl+Shift+T", "Скинути трансформацію"), ("Ctrl+Alt+Shift+C / Ctrl+Shift+C", "Обрізати / Скинути обрізання"),
         ("Ctrl+T", "Крізь вікно (кліки проходять наскрізь)"), ("Alt+G", "Чорно-біле"), ("Alt+L", "Заблокувати фото"),
         ("Alt+Shift+H / V", "Віддзеркалити"), ("Space / Ctrl+Space", "Наблизити виділене / Усе полотно"),
         ("← / →", "Попереднє / наступне фото"), ("Ctrl+0", "Масштаб 100%"), ("G", "Сітка"),
-        ("Ctrl+N", "Нотатка"), ("Ctrl+Shift+D", "Малювати"),
+        ("Ctrl+N", "Нотатка"), ("D / Ctrl+Shift+D", "Малювати (увімк. / вимк.)"), ("P", "Піпетка (колір для малювання)"),
         ("Ctrl+Shift+A", "Поверх усіх вікон"), ("Ctrl+Shift+= / -", "Непрозорість вікна"),
         ("Ctrl+M / Ctrl+F", "Згорнути / Розгорнути"), ("Ctrl+H", "Довідка"), ("Ctrl+Q", "Закрити"),
         ("Ліва кнопка + Ctrl", "Повернути"), ("Ліва кнопка + Ctrl+Alt", "Масштабувати"),

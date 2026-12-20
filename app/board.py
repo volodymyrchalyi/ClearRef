@@ -42,6 +42,8 @@ FRAME_MARGIN = 7
 BELOW = -2_000_000_000
 LINK_Z = -1_000_000_000
 PIN_Z = 2_000_000_000
+CANVAS_PRESETS = (("Як у PureRef (типово)", theme.CANVAS), ("Чорний", "#000000"), ("Темно-сірий", "#2b2b2b"),
+                  ("Сірий", "#808080"), ("Світлий", "#e6e6e6"), ("Білий", "#ffffff"))
 CAMERA_WIDTH = 1.4  # camera strokes are drawn slightly heavier than ordinary lines
 
 
@@ -91,7 +93,7 @@ def write_recovery(target, model):
 
 
 DRAW_PALETTE_STYLE = """
-QToolBar#drawPalette {background: #1c1c1c; border: 0; border-top: 1px solid #333; spacing: 4px; padding: 5px 8px;}
+QToolBar#drawPalette {background: #1c1c1c; border: 1px solid #3a3a3a; border-radius: 10px; spacing: 4px; padding: 5px 8px;}
 QToolBar#drawPalette QToolButton {background: transparent; border: 0; border-radius: 6px; padding: 5px; margin: 0 1px;}
 QToolBar#drawPalette QToolButton:hover {background: #333333;}
 QToolBar#drawPalette QToolButton:checked {background: #484848;}
@@ -433,6 +435,9 @@ class BoardView(QGraphicsView):
                         Qt.KeyboardModifier.ShiftModifier):
                 self.opacity_drag = (event.globalPosition().toPoint(), self.board.windowOpacity())
                 return
+        if event.button() == LEFT and self.board.picking:
+            self.board.pick_color(event.position().toPoint())
+            return
         if event.button() == LEFT and self.board.mode:
             pixel = event.position().toPoint()
             position = self.mapToScene(pixel)
@@ -457,6 +462,8 @@ class BoardView(QGraphicsView):
                 photo = self.board.callout_at(pixel, photo) or photo
             self.board.board_click(photo, position, new_source)
             return
+        if event.button() == LEFT and not mods and self.board.begin_label_drag(event.position().toPoint()):
+            return
         if event.button() == LEFT:
             self.drag_start = None
             pixel = event.position().toPoint()
@@ -468,7 +475,7 @@ class BoardView(QGraphicsView):
             alt = bool(mods & Qt.KeyboardModifier.AltModifier)
             shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
             if control or (alt and shift):
-                if card is not None and card.entry["type"] in ("image", "note") and card.flags() & ITEM.ItemIsMovable and not card.isSelected():
+                if card is not None and card.entry["type"] in ("image", "note", "drawing") and card.flags() & ITEM.ItemIsMovable and not card.isSelected():
                     self.board.scene.clearSelection()
                     card.setSelected(True)
                 if self.board.selected_transformables():
@@ -527,6 +534,9 @@ class BoardView(QGraphicsView):
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self.board.label_drag is not None:
+            self.board.move_label_drag(self.mapToScene(event.position().toPoint()))
+            return
         if self.board.mode == "draw":
             self.brush_pos = event.position()
             self.viewport().update()
@@ -602,6 +612,9 @@ class BoardView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == LEFT and self.board.label_drag is not None:
+            self.board.finish_label_drag()
+            return
         if self.board.inline_note is not None and self.scene().mouseGrabberItem() is self.board.inline_note[1]:
             QGraphicsView.mouseReleaseEvent(self, event)
             return
@@ -679,7 +692,7 @@ class BoardView(QGraphicsView):
         if not self.board.mode and event.button() == LEFT:
             pixel = event.position().toPoint()
             camera = self.board.card_at(pixel, ("drawing",))
-            if camera is not None and camera.entry.get("camera"):
+            if camera is not None and (camera.entry.get("camera") or camera.entry.get("label")):
                 self.board.edit_camera_label(camera)
                 return
             card = self.board.card_at(pixel, ("image", "note"))
@@ -790,7 +803,8 @@ class BoardView(QGraphicsView):
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
-        if self.board.mode == "draw" and getattr(self, "brush_pos", None) is not None and self.pan is None:
+        if (self.board.mode == "draw" and not self.board.picking and getattr(self, "brush_pos", None) is not None
+                and self.pan is None):
             zoom = self.transform().m11()
             center = self.mapToScene(self.brush_pos.toPoint())
             radius = self.brush_ring_radius() / zoom
@@ -900,6 +914,76 @@ class OpenJob(QThread):
                 self.done.emit(read_project(path), str(path))
         except Exception as error:
             self.failed.emit(str(error))
+
+
+class FloatingPalette(QToolBar):
+    """Tool palette that floats over the board next to the cursor; drag its empty area to move it."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.drag = None
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCursor(Qt.CursorShape.ArrowCursor)  # a normal arrow over the palette, not the brush
+
+    def enterEvent(self, event):
+        view = self.parentWidget()
+        view.brush_pos = None  # hide the brush outline while the pointer is on the palette
+        view.viewport().update()
+        # the board hides the system cursor while drawing; force a normal arrow over the palette
+        if not getattr(self, "arrow_forced", False):
+            QApplication.setOverrideCursor(Qt.CursorShape.ArrowCursor)
+            self.arrow_forced = True
+        super().enterEvent(event)
+
+    def release_arrow(self):
+        if getattr(self, "arrow_forced", False):
+            QApplication.restoreOverrideCursor()
+            self.arrow_forced = False
+
+    def leaveEvent(self, event):
+        self.release_arrow()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self.release_arrow()
+        super().hideEvent(event)
+
+    def place_near(self, global_point):
+        area = self.parentWidget().rect()
+        self.adjustSize()
+        size = self.sizeHint()
+        self.resize(size)
+        point = self.parentWidget().mapFromGlobal(global_point)
+        if not area.contains(point):
+            point = QPoint(area.center().x(), area.bottom() - size.height() // 2 - 30)
+            x, y = point.x() - size.width() // 2, point.y()
+        else:
+            gap = 24
+            x = point.x() + gap if point.x() + gap + size.width() <= area.right() else point.x() - gap - size.width()
+            y = point.y() + gap if point.y() + gap + size.height() <= area.bottom() else point.y() - gap - size.height()
+        x = min(max(x, 8), max(8, area.right() - size.width() - 8))
+        y = min(max(y, 8), max(8, area.bottom() - size.height() - 8))
+        self.move(x, y)
+        self.raise_()
+
+    def mousePressEvent(self, event):
+        if event.button() == LEFT:
+            self.drag = event.globalPosition().toPoint() - self.pos()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None:
+            area = self.parentWidget().rect()
+            point = event.globalPosition().toPoint() - self.drag
+            self.move(min(max(point.x(), 0), max(0, area.right() - self.width())),
+                      min(max(point.y(), 0), max(0, area.bottom() - self.height())))
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        event.accept()
 
 
 class BoardEdit(QUndoCommand):
@@ -1040,6 +1124,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.loading = False
         self.job = None
         self.mode = ""
+        self.picking = False
+        self.label_drag = None
         self.pending = None
         self.callout_draft = None
         self.callout_sizing = False
@@ -1080,8 +1166,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.settings = QSettings("ClearRef", "ClearRef")
         self.note_font = QTextDocument().defaultFont()
         self.grid = grid_settings.load(self.settings)
+        self.apply_canvas_color(self.settings.value("canvas_color", theme.CANVAS, type=str))
         kind = self.settings.value("draw/kind", "free", type=str)
-        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "arrow", "camera", "eraser") else "free"
+        self.draw_kind = kind if kind in ("free", "line", "circle", "square", "cross", "arrow", "camera", "eraser") else "free"
         self.draw_width = min(max(self.settings.value("draw/width", 3, type=int), 1), 40)
         self.draw_color = self.settings.value("draw/color", "", type=str) or None
         ui_size = self.settings.value("interface_font_size", 0, type=int)
@@ -1127,6 +1214,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.color_action = self.action("Колір ліній", self.color_dialog)
         self.note_action = self.action("Нотатка", self.choose_note, "N", True)
         self.draw_action = self.action("Малювати", self.choose_draw, "D", True)
+        self.picker_action = self.action("Піпетка", self.start_picking, "P")
         self.ruler_action = self.action("Лінійка", self.choose_ruler, "R", True)
         self.fit_action = self.action("Уся дошка", self.fit_board, "Home")
         self.focus_action = self.action("До LOPA", self.focus_lopa, "F")
@@ -1214,6 +1302,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.stack_action = self.action("Скласти стосом", self.stack_photos, "Ctrl+Alt+S")
         self.front_action = self.action("На передній план", lambda: self.change_layer(True), "Up")
         self.back_action = self.action("На задній план", lambda: self.change_layer(False), "Down")
+        self.forward_action = self.action("На шар вище", lambda: self.step_layer(True), "PgUp")
+        self.backward_action = self.action("На шар нижче", lambda: self.step_layer(False), "PgDown")
         self.reset_transform_action = self.action("Скинути трансформацію", self.reset_transform, "Ctrl+Shift+T")
         self.grayscale_action = self.action("Чорно-біле", self.toggle_grayscale, "Alt+G")
         self.locked_action = self.action("Заблокувати / розблокувати", self.toggle_locked, "Alt+L")
@@ -1228,7 +1318,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
     def assign_icons(self):
         pairs = {
             "help_action": "help", "undo_action": "undo", "redo_action": "redo", "copy_action": "copy",
-            "paste_action": "paste", "note_action": "note", "draw_action": "draw", "new_action": "new",
+            "paste_action": "paste", "note_action": "note", "draw_action": "draw", "picker_action": "picker", "new_action": "new",
             "close_action": "close", "open_action": "open", "save_action": "save", "save_as_action": "save",
             "add_action": "import", "recent_action": "recent", "export_scene_action": "export",
             "export_selection_action": "export", "export_images_action": "export",
@@ -1285,7 +1375,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         if precise is not None:
             self.add_callout_commands(menu, precise)
             menu.addSeparator()
-        selected = bool(self.selected_photos())
+        selected = bool(self.selected_transformables())
         any_selected = bool(self.selected_cards())
         images_selected = bool(self.selected_cards(("image",)))
 
@@ -1317,15 +1407,20 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
         # Block 3: clipboard and quick creation
         menu.addActions([self.copy_action, self.paste_action, self.note_action, self.draw_action])
+        layers = self.submenu(menu, "Шари", "front")
+        layers.addActions([self.front_action, self.forward_action, self.backward_action, self.back_action])
+        layers.setEnabled(any_selected)
         menu.addSeparator()
 
         # Block 4: mode, window, canvas, images
         modes = self.submenu(menu, "Режим", "mode")
-        modes.addActions([self.selection_mode_action, self.note_action, self.draw_action, self.ruler_action])
-        if card is not None and card.entry.get("camera"):
+        modes.addActions([self.selection_mode_action, self.note_action, self.draw_action, self.picker_action,
+                          self.ruler_action])
+        if card is not None and card.entry["type"] == "drawing":
             modes.addSeparator()
-            modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
-            modes.addAction(theme.icon("note"), tr("Підпис камери…"), lambda: self.edit_camera_label(card))
+            if card.entry.get("camera"):
+                modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
+            modes.addAction(theme.icon("note"), tr("Виноска…"), lambda: self.edit_camera_label(card))
         callout = self.callout_at(pixel, self.card_at(pixel))
         if callout is not None:
             modes.addAction(theme.icon("link"), tr("Зв’язок від позначки"), lambda: self.start_callout(callout))
@@ -1348,6 +1443,17 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         canvas.addActions([self.zoom_in_action, self.zoom_out_action, self.zoom_reset_action,
                            self.previous_view_action, self.next_view_action])
         canvas.addSeparator()
+        background = self.submenu(canvas, "Колір фону", "fill")
+        current = QColor(self.scene.backgroundBrush().color()).name()
+        for title, color in CANVAS_PRESETS:
+            item = background.addAction(tr(title))
+            item.setCheckable(True)
+            item.setChecked(current == color)
+            item.triggered.connect(lambda checked=False, value=color: self.set_canvas_color(value))
+        background.addSeparator()
+        custom = background.addAction(theme.icon("palette"), tr("Свій колір…"), self.choose_canvas_color)
+        custom.setCheckable(True)
+        custom.setChecked(current not in {color for _, color in CANVAS_PRESETS})
         grid = self.submenu(canvas, "Сітка", "grid")
         grid.addAction(self.grid_action)
         grid.addSeparator()
@@ -1378,8 +1484,6 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         align.addActions(list(self.align_actions.values()))
         align.setEnabled(len(self.selected_photos()) >= 2)
         photos.addSeparator()
-        photos.addActions([self.front_action, self.back_action])
-        photos.addSeparator()
         photos.addActions([self.crop_action, self.reset_crop_action])
         self.crop_action.setEnabled(len(self.selected_cards(("image",))) == 1)
         self.reset_crop_action.setEnabled(any(card.entry.get("clip") for card in self.selected_cards(("image",))))
@@ -1393,7 +1497,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         for action in (self.reset_transform_action, self.flip_x_action, self.flip_y_action):
             action.setEnabled(selected)
         self.grayscale_action.setEnabled(images_selected)
-        for action in (self.front_action, self.back_action, self.locked_action):
+        for action in (self.front_action, self.forward_action, self.backward_action, self.back_action,
+                       self.locked_action):
             action.setEnabled(any_selected)
         menu.addSeparator()
 
@@ -1583,7 +1688,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
     def refresh_photo_actions(self):
         if hasattr(self, "flip_x_action"):
-            available = bool(self.selected_photos()) and not self.loading
+            available = bool(self.selected_transformables()) and not self.loading
             self.flip_x_action.setEnabled(available)
             self.flip_y_action.setEnabled(available)
 
@@ -1866,7 +1971,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.view.setFocus()
 
     def escape(self):
-        if self.inline_note is not None:
+        if self.picking:
+            self.stop_picking()
+        elif self.inline_note is not None:
             self.finish_note(commit=False)
         elif self.callout_curve_drag is not None:
             self.cancel_callout_curve()
@@ -1898,9 +2005,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 and item.entry["type"] == "image" and item.flags() & ITEM.ItemIsMovable]
 
     def selected_transformables(self):
-        """Photos and notes that can be scaled / rotated with the selection handles."""
+        """Photos, notes and drawings that can be scaled / rotated / flipped like photos."""
         return [item for item in self.scene.selectedItems() if isinstance(item, Card)
-                and item.entry["type"] in ("image", "note") and item.flags() & ITEM.ItemIsMovable]
+                and item.entry["type"] in ("image", "note", "drawing") and item.flags() & ITEM.ItemIsMovable]
 
     def dragged_cards(self, roots):
         branches = {}
@@ -1973,22 +2080,25 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.view.viewport().update()
 
     def transform_selection(self, transform, label):
-        cards = self.selected_photos()
+        cards = self.selected_transformables()
         if cards:
             before = self.edit_state()
             self.apply_photo_transform({card: card.sceneTransform() for card in cards},
                                        self.photo_bounds(cards).center(), transform)
+            for card in cards:
+                if card.entry["type"] == "drawing" and card.entry.get("label"):
+                    self.render_drawing(card)
             self.record_edit(before, label)
 
     def resize_photos(self):
-        if not self.selected_photos():
+        if not self.selected_transformables():
             return
         percent, ok = QInputDialog.getDouble(self, tr("Розмір фото"), tr("Масштаб від поточного розміру, %"), 100, 5, 2000, 1)
         if ok and percent != 100:
             self.transform_selection(QTransform.fromScale(percent / 100, percent / 100), tr("Змінити розмір фото"))
 
     def rotate_photos(self):
-        if not self.selected_photos():
+        if not self.selected_transformables():
             return
         angle, ok = QInputDialog.getDouble(self, tr("Поворот фото"), tr("Кут, градуси"), 0, -360, 360, 1)
         if ok and angle:
@@ -2082,7 +2192,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
 
     def restore_edit(self, state):
         self.finish_note(commit=False)
-        self.set_mode("")
+        # Undo / redo must not throw the user out of the tool they are using (e.g. drawing):
+        # the mode stays, only its half-finished gesture is dropped.
+        self.set_mode(self.mode if self.mode != "crop" else "")
         self.loading = True
         self.scene.clearSelection()
         self.view.drag_start = None
@@ -2108,14 +2220,15 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             else:
                 redraw_note = entry["type"] == "note" and entry["html"] != card.entry["html"]
                 redraw_drawing = entry["type"] == "drawing" and (entry["strokes"] != card.entry["strokes"]
-                                                                 or entry.get("label") != card.entry.get("label"))
+                                                                 or entry.get("label") != card.entry.get("label")
+                                                                 or entry.get("label_pos") != card.entry.get("label_pos"))
                 card.entry = entry
                 if redraw_note:
                     self.render_note(card)
-                if redraw_drawing:
-                    self.render_drawing(card)
                 card.setPos(0, 0)
                 card.setTransform(QTransform(*entry["matrix"]))
+                if redraw_drawing or (entry["type"] == "drawing" and entry.get("label")):
+                    self.render_drawing(card)
                 self.refresh_card_state(card)
         self.attach_parents(items)
         self.apply_lopa_layer()
@@ -2360,62 +2473,128 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 shape.addPath(path)
             shape.addPath(QPainterPathStroker(pen).createStroke(path))
         label = card.entry.get("label")
-        if label and card.entry.get("camera") and len(card.entry["strokes"]) >= 2:
-            shape.addPath(self.render_camera_label(card, str(label)))
+        card.label_box = None
+        if label:
+            shape.addPath(self.render_callout_label(card, str(label)))
         card.setPath(shape)
 
-    def render_camera_label(self, card, text):
-        """Rounded label with a short leader line behind a camera; returns its outline for hit testing."""
-        stroke = card.entry["strokes"][0]
-        fan = path_from(stroke["path"])
-        first, last = fan.elementAt(0), fan.elementAt(fan.elementCount() - 1)
-        end = QPointF((first.x + last.x) / 2, (first.y + last.y) / 2)
-        length = math.hypot(end.x(), end.y())
-        unit = end / length if length else QPointF(0, -1)
-        length = length or 60
-        color = QColor(stroke["color"])
-        line_width = stroke["width"]
-        size = max(12.0, min(length * .26, 64.0))
+    LABEL_INK = "#a3161a"  # callout look: white box, dark red frame and bold text, thin dark red leader
+
+    @staticmethod
+    def label_anchor(card):
+        """Where the leader meets the drawing: the camera body centre, else the drawing's centre."""
+        if card.entry.get("camera"):
+            return QPointF()
+        bounds = QRectF()
+        for stroke in card.entry["strokes"]:
+            bounds = bounds.united(path_from(stroke["path"]).boundingRect())
+        return bounds.center()
+
+    @staticmethod
+    def label_size(card):
+        strokes = card.entry["strokes"]
+        if card.entry.get("camera") and len(strokes) >= 2:
+            body = path_from(strokes[1]["path"]).boundingRect()
+            return max(6.0, max(body.width(), body.height()) / 1.41 * .9)
+        bounds = path_from(strokes[0]["path"]).boundingRect()
+        return max(6.0, strokes[0]["width"] * 5, min(max(bounds.width(), bounds.height()) * .35, 40.0))
+
+    def render_callout_label(self, card, text):
+        """Callout box joined to the drawing by a thin leader; returns its outline for hit testing.
+        The box sits at entry["label_pos"] (drawing coordinates) and can be dragged anywhere."""
+        size = self.label_size(card)
+        ink = QColor(self.LABEL_INK)
         font = QFont()
         font.setBold(True)
-        font.setPixelSize(round(size))
-        caption = QGraphicsSimpleTextItem(text)
+        font.setPixelSize(max(1, round(size)))
+        caption = QGraphicsTextItem()
         caption.setFont(font)
-        caption.setBrush(QColor("#ffffff"))
+        caption.setDefaultTextColor(ink)
+        caption.document().setDocumentMargin(0)
+        caption.setPlainText(text)
+        option = caption.document().defaultTextOption()
+        option.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        caption.document().setDefaultTextOption(option)
+        caption.setTextWidth(caption.document().idealWidth() + 1)
+        caption.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         text_box = caption.boundingRect()
-        width, height = text_box.width() + size * .9, text_box.height() + size * .3
-        half = length * .17
-        gap = size * .55
-        radius = half * 1.45  # the rotated square fits inside this circle
-        reach = width / 2 * abs(unit.x()) + height / 2 * abs(unit.y())
-        distance = radius + gap + reach
-        center = -unit * distance
-        # the leader runs along the camera axis up to the point where it enters the label
-        inside = min(width / 2 / abs(unit.x()) if abs(unit.x()) > .01 else 1e9,
-                     height / 2 / abs(unit.y()) if abs(unit.y()) > .01 else 1e9)
-        leader = QPainterPath(-unit * half)
-        leader.lineTo(-unit * (distance - inside + line_width))
-        leader_item = QGraphicsPathItem(leader, card)
-        leader_pen = QPen(color, line_width)
-        leader_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        leader_item.setPen(leader_pen)
+        pad_x, pad_y = size * .35, size * .2
+        width, height = text_box.width() + pad_x * 2, text_box.height() + pad_y * 2
+        anchor = self.label_anchor(card)
+        saved = card.entry.get("label_pos")
+        if saved:
+            center = QPointF(*saved)
+        else:
+            reach = path_from(card.entry["strokes"][0]["path"]).boundingRect()
+            distance = max(reach.width(), reach.height(), size * 3) + width / 2
+            center = anchor + QPointF(-distance, 0)
         box = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
+        line_width = max(size * .06, .5)
+        if not box.contains(anchor):
+            # leader from the middle of the facing side of the box to the anchor
+            if box.left() <= anchor.x() <= box.right():
+                edge = QPointF(box.center().x(), box.bottom() if anchor.y() > box.center().y() else box.top())
+            else:
+                edge = QPointF(box.right() if anchor.x() > box.center().x() else box.left(), box.center().y())
+            leader = QPainterPath(edge)
+            leader.lineTo(anchor)
+            leader_item = QGraphicsPathItem(leader, card)
+            leader_item.setPen(QPen(ink, line_width))
+            leader_item.setZValue(-1)
+        corner = min(height, width) * .22
         outline = QPainterPath()
-        outline.addRoundedRect(box, height / 2, height / 2)
-        pill = QGraphicsPathItem(outline, card)
-        pill_pen = QPen(color, max(line_width * .8, 1.2))
-        pill.setPen(pill_pen)
-        pill.setBrush(QColor("#181818"))
-        caption.setParentItem(pill)
+        outline.addRoundedRect(box, corner, corner)
+        frame = QGraphicsPathItem(outline, card)
+        frame.setPen(QPen(ink, line_width * 1.6))
+        frame.setBrush(QColor("#ffffff"))
+        caption.setParentItem(frame)
         caption.setPos(box.center().x() - text_box.width() / 2, box.center().y() - text_box.height() / 2)
+        matrix = card.sceneTransform() if card.scene() is not None else card.transform()
+        if matrix.m11() < 0 or matrix.m22() < 0:  # keep the text readable on a mirrored drawing
+            middle = box.center()
+            frame.setTransform(QTransform.fromTranslate(-middle.x(), -middle.y())
+                               * QTransform.fromScale(-1 if matrix.m11() < 0 else 1, -1 if matrix.m22() < 0 else 1)
+                               * QTransform.fromTranslate(middle.x(), middle.y()))
+        card.label_box = box
         result = QPainterPath()
-        result.addRoundedRect(box.adjusted(-line_width, -line_width, line_width, line_width), height / 2, height / 2)
+        result.addRoundedRect(box.adjusted(-line_width, -line_width, line_width, line_width), corner, corner)
         return result
+
+    def label_hit(self, pixel):
+        point = self.view.mapToScene(pixel)
+        for card in sorted(self.cards.values(), key=lambda item: item.zValue(), reverse=True):
+            box = getattr(card, "label_box", None)
+            if box is not None and card.isVisible() and box.contains(card.mapFromScene(point)):
+                return card
+        return None
+
+    def begin_label_drag(self, pixel):
+        if self.mode or self.inline_note is not None:
+            return False
+        card = self.label_hit(pixel)
+        if card is None or not card.flags() & ITEM.ItemIsMovable:
+            return False
+        point = card.mapFromScene(self.view.mapToScene(pixel))
+        self.label_drag = card, point - card.label_box.center(), self.edit_state()
+        self.scene.clearSelection()
+        card.setSelected(True)
+        return True
+
+    def move_label_drag(self, position):
+        card, offset, _ = self.label_drag
+        center = card.mapFromScene(position) - offset
+        card.entry["label_pos"] = [center.x(), center.y()]
+        self.render_drawing(card)
+
+    def finish_label_drag(self):
+        card, _, before = self.label_drag
+        self.label_drag = None
+        self.record_edit(before, tr("Перемістити виноску"))
 
     def edit_camera_label(self, card):
         current = str(card.entry.get("label") or "")
-        text, accepted = QInputDialog.getText(self, tr("Підпис камери"), tr("Номер місця або назва кадру (наприклад 7D чи Cabin1_Front):"),
-                                              text=current)
+        text, accepted = QInputDialog.getMultiLineText(
+            self, tr("Виноска"), tr("Текст виноски (наприклад 12B, або Cabin1 і з нового рядка Front):"), current)
         text = text.strip()
         if not accepted or text == current:
             return False
@@ -2425,7 +2604,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         else:
             card.entry.pop("label", None)
         self.render_drawing(card)
-        self.record_edit(before, tr("Підпис камери"))
+        self.record_edit(before, tr("Виноска"))
         return True
 
     def render_note(self, card):
@@ -2811,9 +2990,10 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.statusBar().showMessage(message, 5000)
 
     def set_mode(self, mode):
+        self.picking = False
         self.finish_note()
         self.cancel_callout_curve()
-        self.mode = mode
+        previous, self.mode = self.mode, mode
         if mode != "crop" and getattr(self, "crop_preview", None) is not None:
             self.scene.removeItem(self.crop_preview)
             self.crop_preview = None
@@ -2838,6 +3018,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_action.setChecked(mode == "draw")
         self.ruler_action.setChecked(mode == "ruler")
         self.draw_palette.setVisible(mode == "draw")
+        if mode == "draw" and previous != "draw":
+            # the drawing palette appears next to the cursor at the moment drawing is switched on
+            self.draw_palette.place_near(QCursor.pos())
         self.callout_palette.setVisible(mode == "callout")
         self.view.setCursor(Qt.CursorShape.BlankCursor if mode == "draw" else
                             Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
@@ -2851,11 +3034,60 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         if enabled:
             self.statusBar().showMessage(tr("Клацни на дошці, щоб поставити нотатку."))
 
+    def start_picking(self):
+        """Eyedropper (P): the next left click on the board takes its colour as the drawing colour.
+        The current mode (e.g. drawing) stays on."""
+        self.picking = True
+        self.view.setCursor(theme.picker_cursor())
+        self.view.viewport().update()
+        self.statusBar().showMessage(tr("Піпетка: клацни на дошці, щоб узяти колір. Esc — скасувати."))
+
+    def stop_picking(self):
+        self.picking = False
+        self.view.setCursor(Qt.CursorShape.BlankCursor if self.mode == "draw" else
+                            Qt.CursorShape.CrossCursor if self.mode else Qt.CursorShape.ArrowCursor)
+        self.view.viewport().update()
+
+    def pick_color(self, pixel):
+        zoom = self.view.transform().m11()
+        point = self.view.mapToScene(pixel)
+        image = QImage(1, 1, QImage.Format.Format_ARGB32)
+        image.fill(self.scene.backgroundBrush().color())
+        painter = QPainter(image)
+        self.scene.render(painter, QRectF(0, 0, 1, 1), QRectF(point, QSizeF(1 / zoom, 1 / zoom)))
+        painter.end()
+        color = image.pixelColor(0, 0).name()
+        self.stop_picking()
+        self.set_draw_color(color)
+        self.statusBar().showMessage(tr("Колір {color} узято для малювання.", color=color), 4000)
+
+    def apply_canvas_color(self, color):
+        color = QColor(color)
+        if not color.isValid():
+            color = QColor(theme.CANVAS)
+        self.scene.setBackgroundBrush(color)
+        self.view.viewport().update()
+
+    def set_canvas_color(self, color):
+        """Canvas background, app-wide and remembered between launches. Default = PureRef's dark canvas."""
+        self.apply_canvas_color(color)
+        self.settings.setValue("canvas_color", QColor(color).name())
+
+    def choose_canvas_color(self):
+        before = QColor(self.scene.backgroundBrush().color())
+        dialog = QColorDialog(before, self)
+        dialog.setWindowTitle(tr("Колір фону"))
+        dialog.currentColorChanged.connect(self.apply_canvas_color)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selectedColor().isValid():
+            self.set_canvas_color(dialog.selectedColor().name())
+        else:
+            self.apply_canvas_color(before)
+
     def choose_draw(self, enabled):
         self.set_mode("draw" if enabled else "")
         if enabled:
             self.update_draw_swatch()
-            self.statusBar().showMessage(tr("Малюй лівою кнопкою. Палітра внизу. [ і ] — розмір пензлика. Q — режим вибору."))
+            self.statusBar().showMessage(tr("Малюй лівою кнопкою. Палітра біля курсора, її можна перетягнути. [ і ] — розмір пензлика. P — піпетка. Alt+Shift+H / V — віддзеркалити намальоване. Q — режим вибору."))
 
     def choose_ruler(self, enabled):
         self.set_mode("ruler" if enabled else "")
@@ -3082,18 +3314,19 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.view.setFocus()
 
     def make_draw_palette(self):
-        self.draw_palette = QToolBar(self)
+        self.draw_palette = FloatingPalette(self.view)
         self.draw_palette.setObjectName("drawPalette")
         self.draw_palette.setMovable(False)
         self.draw_palette.setFloatable(False)
         self.draw_palette.setIconSize(QSize(20, 20))
         self.draw_palette.setStyleSheet(DRAW_PALETTE_STYLE)
-        self.addToolBar(Qt.ToolBarArea.BottomToolBarArea, self.draw_palette)
         tools = QActionGroup(self.draw_palette)
         self.draw_buttons = []
         light = "#e6e6e6"
         for kind, icon, label in (("free", "pencil", "Від руки"), ("line", "tool_line", "Пряма лінія"),
-                                  ("circle", "tool_circle", "Коло"), ("square", "tool_square", "Квадрат"),
+                                  ("circle", "tool_circle", "Овал (Shift — коло)"),
+                                  ("square", "tool_square", "Прямокутник (Shift — квадрат)"),
+                                  ("cross", "tool_cross", "Хрестик X"),
                                   ("arrow", "tool_arrow", "Стрілка"), ("camera", "tool_camera", "Камера"),
                                   ("eraser", "eraser", "Гумка")):
             if kind == "eraser":
@@ -3126,10 +3359,13 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_width_input.setSuffix(" px")
         self.draw_width_input.setValue(self.draw_width)
         self.draw_width_input.valueChanged.connect(self.set_draw_width)
+        # give the keyboard back to the board, so D, Q and Ctrl+Z keep working after typing a width
+        self.draw_width_input.editingFinished.connect(lambda: self.view.setFocus())
         self.draw_palette.addWidget(self.draw_width_input)
         self.draw_buttons.append((self.draw_width_input, "Товщина штриха"))
         self.draw_palette.addSeparator()
         self.ruler_action.setIcon(theme.icon("ruler", light))
+        self.draw_palette.addAction(self.picker_action)
         self.draw_palette.addAction(self.ruler_action)
         self.update_draw_swatch()
         self.translate_draw_palette()
@@ -3372,13 +3608,25 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             path = QPainterPath()
             delta = position - start
             if kind == "square" or kind == "circle":
-                size = max(abs(delta.x()), abs(delta.y()))
-                corner = start + QPointF(math.copysign(size, delta.x()), math.copysign(size, delta.y()))
+                # rectangle / ellipse by default; Shift (or Ctrl) makes equal sides: square / circle
+                corner = position
+                if snap:
+                    size = max(abs(delta.x()), abs(delta.y()))
+                    corner = start + QPointF(math.copysign(size, delta.x()), math.copysign(size, delta.y()))
                 rect = QRectF(start, corner).normalized()
                 if kind == "circle":
                     path.addEllipse(rect)
                 else:
                     path.addRect(rect)
+            elif kind == "cross":
+                # an even X: always equal arms (square bounds), drawn from the start corner
+                size = max(abs(delta.x()), abs(delta.y()))
+                corner = start + QPointF(math.copysign(size, delta.x() or 1), math.copysign(size, delta.y() or 1))
+                rect = QRectF(start, corner).normalized()
+                path.moveTo(rect.topLeft())
+                path.lineTo(rect.bottomRight())
+                path.moveTo(rect.topRight())
+                path.lineTo(rect.bottomLeft())
             else:
                 length = math.hypot(delta.x(), delta.y())
                 if length > 0:
@@ -3432,7 +3680,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         strokes = [{"path": encode_path(transform.map(part)), "width": stroke_width,
                     "color": color, "fill": index == 1} for index, part in enumerate(paths)]
         if editing is None:
-            card = self.new_annotation("drawing", start, parent=parent, marker=kind in ("circle", "square"),
+            card = self.new_annotation("drawing", start, parent=parent, marker=kind in ("circle", "square", "cross"),
                                        camera=kind == "camera", strokes=strokes)
         else:
             card = editing
@@ -4397,7 +4645,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ClearRef")
     app.setApplicationDisplayName("ClearRef")
-    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "ClearRef.ico")))
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "ClearRef_app.ico")))
     app.setStyle(theme.PureRefStyle())
     app.setPalette(theme.palette())
     app.setStyleSheet(theme.STYLESHEET)
