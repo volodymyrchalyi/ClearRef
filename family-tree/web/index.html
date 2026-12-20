@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Родинне дерево</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <div class="brand"><span class="logo"></span>Родинне дерево</div>
+  <div class="search">
+    <input id="search" type="search" placeholder="Пошук людини…" autocomplete="off">
+    <div id="results" class="results" hidden></div>
+  </div>
+  <div class="tools">
+    <button id="btn-home" title="Показати мене (Home)">До мене</button>
+    <button id="btn-fit" title="Показати все дерево (F)">Усе дерево</button>
+    <button id="btn-layout" title="Скинути ручні переміщення й розкласти автоматично">Розкласти</button>
+    <button id="btn-zoom-out" title="Зменшити (−)">−</button>
+    <button id="btn-zoom-in" title="Збільшити (+)">+</button>
+  </div>
+  <div id="status" class="status">Завантаження…</div>
+</header>
+
+<main id="stage">
+  <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <clipPath id="clip-photo"><rect x="0" y="0" width="48" height="48" rx="8"/></clipPath>
+    </defs>
+    <g id="viewport">
+      <g id="edges"></g>
+      <g id="nodes"></g>
+    </g>
+  </svg>
+  <div id="hint" class="hint">Колесо миші: масштаб · тягни фон: рух · тягни картку: перемістити · клік: досьє · Ctrl+F: пошук · F: усе дерево</div>
+</main>
+
+<aside id="dossier" hidden>
+  <div class="d-head">
+    <button id="d-close" class="icon" title="Закрити (Esc)">×</button>
+    <div id="d-portrait" class="portrait"></div>
+    <div>
+      <h1 id="d-name"></h1>
+      <div id="d-years" class="muted"></div>
+    </div>
+  </div>
+  <div id="d-body" class="d-body"></div>
+</aside>
+
+<div id="lightbox" hidden>
+  <img id="lb-img" alt="">
+  <div id="lb-cap"></div>
+  <button id="lb-prev" class="lb-nav">‹</button>
+  <button id="lb-next" class="lb-nav">›</button>
+</div>
+
+<input id="file-input" type="file" accept="image/*,.pdf" multiple hidden>
+<script src="app.js"></script>
+</body>
+</html>

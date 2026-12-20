@@ -1,3 +1,5 @@
 __pycache__/
 *.pyc
 runtime/
+family-tree/error.log
+family-tree/family.seed.json
