@@ -462,6 +462,8 @@ class BoardView(QGraphicsView):
                 photo = self.board.callout_at(pixel, photo) or photo
             self.board.board_click(photo, position, new_source)
             return
+        if event.button() == LEFT and not mods and self.board.begin_label_drag(event.position().toPoint()):
+            return
         if event.button() == LEFT:
             self.drag_start = None
             pixel = event.position().toPoint()
@@ -532,6 +534,9 @@ class BoardView(QGraphicsView):
         super().leaveEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self.board.label_drag is not None:
+            self.board.move_label_drag(self.mapToScene(event.position().toPoint()))
+            return
         if self.board.mode == "draw":
             self.brush_pos = event.position()
             self.viewport().update()
@@ -607,6 +612,9 @@ class BoardView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == LEFT and self.board.label_drag is not None:
+            self.board.finish_label_drag()
+            return
         if self.board.inline_note is not None and self.scene().mouseGrabberItem() is self.board.inline_note[1]:
             QGraphicsView.mouseReleaseEvent(self, event)
             return
@@ -684,7 +692,7 @@ class BoardView(QGraphicsView):
         if not self.board.mode and event.button() == LEFT:
             pixel = event.position().toPoint()
             camera = self.board.card_at(pixel, ("drawing",))
-            if camera is not None and camera.entry.get("camera"):
+            if camera is not None and (camera.entry.get("camera") or camera.entry.get("label")):
                 self.board.edit_camera_label(camera)
                 return
             card = self.board.card_at(pixel, ("image", "note"))
@@ -921,7 +929,24 @@ class FloatingPalette(QToolBar):
         view = self.parentWidget()
         view.brush_pos = None  # hide the brush outline while the pointer is on the palette
         view.viewport().update()
+        # the board hides the system cursor while drawing; force a normal arrow over the palette
+        if not getattr(self, "arrow_forced", False):
+            QApplication.setOverrideCursor(Qt.CursorShape.ArrowCursor)
+            self.arrow_forced = True
         super().enterEvent(event)
+
+    def release_arrow(self):
+        if getattr(self, "arrow_forced", False):
+            QApplication.restoreOverrideCursor()
+            self.arrow_forced = False
+
+    def leaveEvent(self, event):
+        self.release_arrow()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self.release_arrow()
+        super().hideEvent(event)
 
     def place_near(self, global_point):
         area = self.parentWidget().rect()
@@ -1100,6 +1125,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.job = None
         self.mode = ""
         self.picking = False
+        self.label_drag = None
         self.pending = None
         self.callout_draft = None
         self.callout_sizing = False
@@ -1390,10 +1416,11 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         modes = self.submenu(menu, "Режим", "mode")
         modes.addActions([self.selection_mode_action, self.note_action, self.draw_action, self.picker_action,
                           self.ruler_action])
-        if card is not None and card.entry.get("camera"):
+        if card is not None and card.entry["type"] == "drawing":
             modes.addSeparator()
-            modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
-            modes.addAction(theme.icon("note"), tr("Підпис камери…"), lambda: self.edit_camera_label(card))
+            if card.entry.get("camera"):
+                modes.addAction(theme.icon("camera"), tr("Змінити напрям і розмір камери"), lambda: self.edit_camera(card))
+            modes.addAction(theme.icon("note"), tr("Виноска…"), lambda: self.edit_camera_label(card))
         callout = self.callout_at(pixel, self.card_at(pixel))
         if callout is not None:
             modes.addAction(theme.icon("link"), tr("Зв’язок від позначки"), lambda: self.start_callout(callout))
@@ -2058,6 +2085,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             before = self.edit_state()
             self.apply_photo_transform({card: card.sceneTransform() for card in cards},
                                        self.photo_bounds(cards).center(), transform)
+            for card in cards:
+                if card.entry["type"] == "drawing" and card.entry.get("label"):
+                    self.render_drawing(card)
             self.record_edit(before, label)
 
     def resize_photos(self):
@@ -2190,14 +2220,15 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             else:
                 redraw_note = entry["type"] == "note" and entry["html"] != card.entry["html"]
                 redraw_drawing = entry["type"] == "drawing" and (entry["strokes"] != card.entry["strokes"]
-                                                                 or entry.get("label") != card.entry.get("label"))
+                                                                 or entry.get("label") != card.entry.get("label")
+                                                                 or entry.get("label_pos") != card.entry.get("label_pos"))
                 card.entry = entry
                 if redraw_note:
                     self.render_note(card)
-                if redraw_drawing:
-                    self.render_drawing(card)
                 card.setPos(0, 0)
                 card.setTransform(QTransform(*entry["matrix"]))
+                if redraw_drawing or (entry["type"] == "drawing" and entry.get("label")):
+                    self.render_drawing(card)
                 self.refresh_card_state(card)
         self.attach_parents(items)
         self.apply_lopa_layer()
@@ -2442,62 +2473,128 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 shape.addPath(path)
             shape.addPath(QPainterPathStroker(pen).createStroke(path))
         label = card.entry.get("label")
-        if label and card.entry.get("camera") and len(card.entry["strokes"]) >= 2:
-            shape.addPath(self.render_camera_label(card, str(label)))
+        card.label_box = None
+        if label:
+            shape.addPath(self.render_callout_label(card, str(label)))
         card.setPath(shape)
 
-    def render_camera_label(self, card, text):
-        """Rounded label with a short leader line behind a camera; returns its outline for hit testing."""
-        stroke = card.entry["strokes"][0]
-        fan = path_from(stroke["path"])
-        first, last = fan.elementAt(0), fan.elementAt(fan.elementCount() - 1)
-        end = QPointF((first.x + last.x) / 2, (first.y + last.y) / 2)
-        length = math.hypot(end.x(), end.y())
-        unit = end / length if length else QPointF(0, -1)
-        length = length or 60
-        color = QColor(stroke["color"])
-        line_width = stroke["width"]
-        size = max(12.0, min(length * .26, 64.0))
+    LABEL_INK = "#a3161a"  # callout look: white box, dark red frame and bold text, thin dark red leader
+
+    @staticmethod
+    def label_anchor(card):
+        """Where the leader meets the drawing: the camera body centre, else the drawing's centre."""
+        if card.entry.get("camera"):
+            return QPointF()
+        bounds = QRectF()
+        for stroke in card.entry["strokes"]:
+            bounds = bounds.united(path_from(stroke["path"]).boundingRect())
+        return bounds.center()
+
+    @staticmethod
+    def label_size(card):
+        strokes = card.entry["strokes"]
+        if card.entry.get("camera") and len(strokes) >= 2:
+            body = path_from(strokes[1]["path"]).boundingRect()
+            return max(6.0, max(body.width(), body.height()) / 1.41 * .9)
+        bounds = path_from(strokes[0]["path"]).boundingRect()
+        return max(6.0, strokes[0]["width"] * 5, min(max(bounds.width(), bounds.height()) * .35, 40.0))
+
+    def render_callout_label(self, card, text):
+        """Callout box joined to the drawing by a thin leader; returns its outline for hit testing.
+        The box sits at entry["label_pos"] (drawing coordinates) and can be dragged anywhere."""
+        size = self.label_size(card)
+        ink = QColor(self.LABEL_INK)
         font = QFont()
         font.setBold(True)
-        font.setPixelSize(round(size))
-        caption = QGraphicsSimpleTextItem(text)
+        font.setPixelSize(max(1, round(size)))
+        caption = QGraphicsTextItem()
         caption.setFont(font)
-        caption.setBrush(QColor("#ffffff"))
+        caption.setDefaultTextColor(ink)
+        caption.document().setDocumentMargin(0)
+        caption.setPlainText(text)
+        option = caption.document().defaultTextOption()
+        option.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        caption.document().setDefaultTextOption(option)
+        caption.setTextWidth(caption.document().idealWidth() + 1)
+        caption.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         text_box = caption.boundingRect()
-        width, height = text_box.width() + size * .9, text_box.height() + size * .3
-        half = length * .17
-        gap = size * .55
-        radius = half * 1.45  # the rotated square fits inside this circle
-        reach = width / 2 * abs(unit.x()) + height / 2 * abs(unit.y())
-        distance = radius + gap + reach
-        center = -unit * distance
-        # the leader runs along the camera axis up to the point where it enters the label
-        inside = min(width / 2 / abs(unit.x()) if abs(unit.x()) > .01 else 1e9,
-                     height / 2 / abs(unit.y()) if abs(unit.y()) > .01 else 1e9)
-        leader = QPainterPath(-unit * half)
-        leader.lineTo(-unit * (distance - inside + line_width))
-        leader_item = QGraphicsPathItem(leader, card)
-        leader_pen = QPen(color, line_width)
-        leader_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        leader_item.setPen(leader_pen)
+        pad_x, pad_y = size * .35, size * .2
+        width, height = text_box.width() + pad_x * 2, text_box.height() + pad_y * 2
+        anchor = self.label_anchor(card)
+        saved = card.entry.get("label_pos")
+        if saved:
+            center = QPointF(*saved)
+        else:
+            reach = path_from(card.entry["strokes"][0]["path"]).boundingRect()
+            distance = max(reach.width(), reach.height(), size * 3) + width / 2
+            center = anchor + QPointF(-distance, 0)
         box = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
+        line_width = max(size * .06, .5)
+        if not box.contains(anchor):
+            # leader from the middle of the facing side of the box to the anchor
+            if box.left() <= anchor.x() <= box.right():
+                edge = QPointF(box.center().x(), box.bottom() if anchor.y() > box.center().y() else box.top())
+            else:
+                edge = QPointF(box.right() if anchor.x() > box.center().x() else box.left(), box.center().y())
+            leader = QPainterPath(edge)
+            leader.lineTo(anchor)
+            leader_item = QGraphicsPathItem(leader, card)
+            leader_item.setPen(QPen(ink, line_width))
+            leader_item.setZValue(-1)
+        corner = min(height, width) * .22
         outline = QPainterPath()
-        outline.addRoundedRect(box, height / 2, height / 2)
-        pill = QGraphicsPathItem(outline, card)
-        pill_pen = QPen(color, max(line_width * .8, 1.2))
-        pill.setPen(pill_pen)
-        pill.setBrush(QColor("#181818"))
-        caption.setParentItem(pill)
+        outline.addRoundedRect(box, corner, corner)
+        frame = QGraphicsPathItem(outline, card)
+        frame.setPen(QPen(ink, line_width * 1.6))
+        frame.setBrush(QColor("#ffffff"))
+        caption.setParentItem(frame)
         caption.setPos(box.center().x() - text_box.width() / 2, box.center().y() - text_box.height() / 2)
+        matrix = card.sceneTransform() if card.scene() is not None else card.transform()
+        if matrix.m11() < 0 or matrix.m22() < 0:  # keep the text readable on a mirrored drawing
+            middle = box.center()
+            frame.setTransform(QTransform.fromTranslate(-middle.x(), -middle.y())
+                               * QTransform.fromScale(-1 if matrix.m11() < 0 else 1, -1 if matrix.m22() < 0 else 1)
+                               * QTransform.fromTranslate(middle.x(), middle.y()))
+        card.label_box = box
         result = QPainterPath()
-        result.addRoundedRect(box.adjusted(-line_width, -line_width, line_width, line_width), height / 2, height / 2)
+        result.addRoundedRect(box.adjusted(-line_width, -line_width, line_width, line_width), corner, corner)
         return result
+
+    def label_hit(self, pixel):
+        point = self.view.mapToScene(pixel)
+        for card in sorted(self.cards.values(), key=lambda item: item.zValue(), reverse=True):
+            box = getattr(card, "label_box", None)
+            if box is not None and card.isVisible() and box.contains(card.mapFromScene(point)):
+                return card
+        return None
+
+    def begin_label_drag(self, pixel):
+        if self.mode or self.inline_note is not None:
+            return False
+        card = self.label_hit(pixel)
+        if card is None or not card.flags() & ITEM.ItemIsMovable:
+            return False
+        point = card.mapFromScene(self.view.mapToScene(pixel))
+        self.label_drag = card, point - card.label_box.center(), self.edit_state()
+        self.scene.clearSelection()
+        card.setSelected(True)
+        return True
+
+    def move_label_drag(self, position):
+        card, offset, _ = self.label_drag
+        center = card.mapFromScene(position) - offset
+        card.entry["label_pos"] = [center.x(), center.y()]
+        self.render_drawing(card)
+
+    def finish_label_drag(self):
+        card, _, before = self.label_drag
+        self.label_drag = None
+        self.record_edit(before, tr("Перемістити виноску"))
 
     def edit_camera_label(self, card):
         current = str(card.entry.get("label") or "")
-        text, accepted = QInputDialog.getText(self, tr("Підпис камери"), tr("Номер місця або назва кадру (наприклад 7D чи Cabin1_Front):"),
-                                              text=current)
+        text, accepted = QInputDialog.getMultiLineText(
+            self, tr("Виноска"), tr("Текст виноски (наприклад 12B, або Cabin1 і з нового рядка Front):"), current)
         text = text.strip()
         if not accepted or text == current:
             return False
@@ -2507,7 +2604,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         else:
             card.entry.pop("label", None)
         self.render_drawing(card)
-        self.record_edit(before, tr("Підпис камери"))
+        self.record_edit(before, tr("Виноска"))
         return True
 
     def render_note(self, card):
