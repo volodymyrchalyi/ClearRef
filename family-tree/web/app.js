@@ -52,7 +52,7 @@ function year(ev) {
   return m ? m[1] : "";
 }
 function fullName(p) {
-  const n = [p.given, p.patronymic, p.surname].filter(Boolean).join(" ").trim();
+  const n = [p.surname, p.given, p.patronymic].filter(Boolean).join(" ").trim();
   return n || p.latin || "Без імені";
 }
 function years(p) {
@@ -72,7 +72,7 @@ function cardYears(p) {
   return "†";
 }
 function initials(p) {
-  return ((p.given || "?")[0] + ((p.surname || "")[0] || "")).toUpperCase();
+  return (((p.surname || "")[0] || "") + ((p.given || "?")[0])).toUpperCase();
 }
 function mainPhoto(p) {
   const ph = p.dossier && p.dossier.photos;
@@ -308,9 +308,9 @@ function render() {
     }
     g.append(ph);
     const line = (cls, y, txt, n) => { const t = sv("text", { class: cls, x: CARD_W / 2, y }); t.textContent = clip(txt, n); g.append(t); };
-    line("name", 107, p.given || (p.surname ? "" : "Без імені"), 17);
-    line("patr", 121, p.patronymic || "", 19);
-    line("surname", 135, p.surname || "", 18);
+    line("name", 107, p.surname || (p.given ? "" : "Без імені"), 17);
+    line("surname", 121, p.given || "", 18);
+    line("patr", 135, p.patronymic || "", 19);
     line("years", 149, cardYears(p), 26);
     if (VIS) {
       const hid = hiddenCount(id);
@@ -736,9 +736,9 @@ function secMain(p) {
   const living = el("input", { type: "checkbox", checked: !!p.living, style: "width:auto" });
   living.addEventListener("change", () => { p.living = living.checked; fillHead(p); markDirty(); render(); });
   return sec("Основне", null, true, el("div", { class: "grid2" },
+    ...field(p, "Прізвище", () => p.surname, (v) => (p.surname = v)),
     ...field(p, "Ім'я", () => p.given, (v) => (p.given = v)),
     ...field(p, "По батькові", () => p.patronymic, (v) => (p.patronymic = v)),
-    ...field(p, "Прізвище", () => p.surname, (v) => (p.surname = v)),
     ...field(p, "Латиницею", () => p.latin, (v) => (p.latin = v)),
     ...field(p, "Стать", () => p.sex, (v) => (p.sex = v), "select"),
     el("label", { text: "Живий(а)" }), el("div", {}, living),
@@ -871,7 +871,8 @@ function setupSearch() {
     const q = inp.value.trim().toLowerCase();
     res.textContent = "";
     if (!q) { res.hidden = true; return; }
-    items = Object.values(P).filter((p) => [p.given, p.patronymic, p.surname, p.latin, p.birth && p.birth.place].join(" ").toLowerCase().includes(q)).slice(0, 30);
+    const words = q.split(/\s+/).filter(Boolean); // слова в будь-якому порядку
+    items = Object.values(P).filter((p) => { const hay = [p.surname, p.given, p.patronymic, p.latin, p.birth && p.birth.place].join(" ").toLowerCase(); return words.every((w) => hay.includes(w)); }).slice(0, 30);
     act = 0;
     items.forEach((p, i) => res.append(el("div", { class: i === act ? "active" : "", text: fullName(p) + "  " + years(p), onmousedown: (e) => { e.preventDefault(); go(p.id); } })));
     if (!items.length) res.append(el("div", { class: "muted", text: "Нікого не знайдено" }));
