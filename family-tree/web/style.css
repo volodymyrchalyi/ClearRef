@@ -56,15 +56,37 @@ textarea { resize: vertical; min-height: 70px; }
 .node.sel .card { stroke: var(--accent); stroke-width: 2.5; }
 .node.root .card { fill: #24332a; }
 .node.hl .card { stroke: #e0c050; stroke-width: 2.5; }
+.node text { text-anchor: middle; }
 .node .name { fill: var(--text); font-size: 13px; font-weight: 600; }
+.node .patr { fill: #bdbdbd; font-size: 11.5px; }
 .node .surname { fill: #cfcfcf; font-size: 12px; }
-.node .years { fill: var(--muted); font-size: 11px; }
-.node .ini { fill: #fff; font-size: 17px; font-weight: 600; text-anchor: middle; }
+.node .years { fill: var(--muted); font-size: 10.5px; }
+.node .ini { fill: #fff; font-size: 26px; font-weight: 600; text-anchor: middle; }
 .node .avatar { fill: #3a3a3a; }
 .node .badge { fill: var(--accent); }
-.edge { fill: none; stroke: #6b6b6b; stroke-width: 1.4; }
-.edge.marriage { stroke: #8a8a8a; stroke-dasharray: 0; }
-.edge.hl { stroke: var(--accent); stroke-width: 2.2; }
+.edge { fill: none; stroke-linecap: round; }
+#drawings { pointer-events: none; }
+#drawings.erasing { pointer-events: all; }
+#drawings.erasing > * { cursor: not-allowed; }
+#drawings.erasing > *:hover { opacity: .45; }
+#canvas.drawmode { cursor: crosshair; }
+#canvas.markmode .node { cursor: copy; }
+
+#toolbox { position: fixed; left: 10px; top: 60px; z-index: 8; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 6px 20px #0007; }
+#toolbox button { width: 38px; height: 34px; padding: 0; font-size: 16px; display: flex; align-items: center; justify-content: center; }
+#toolbox button.on { background: var(--accent2); border-color: var(--accent); }
+#toolbox hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
+#toolbox .sw { width: 38px; height: 16px; border-radius: 4px; border: 2px solid transparent; cursor: pointer; }
+#toolbox .sw.on { border-color: #fff; }
+#toolbox .wd { height: 22px; font-size: 11px; }
+#settings { position: fixed; left: 60px; top: 60px; z-index: 9; width: 300px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 12px 14px; box-shadow: 0 8px 28px #0009; }
+#settings h3 { margin: 4px 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+#settings .grid2 { grid-template-columns: 130px 1fr; }
+#settings input[type=color] { padding: 0; height: 28px; }
+#settings .legend { display: flex; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.text-input { position: fixed; z-index: 20; width: 220px; }
 
 #dossier { position: fixed; top: 48px; right: 0; bottom: 0; width: 440px; background: var(--panel);
   border-left: 1px solid var(--line); z-index: 9; display: flex; flex-direction: column; box-shadow: -8px 0 24px #0006; }
@@ -108,3 +130,7 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 #lb-cap { color: #ccc; margin-top: 8px; }
 .lb-nav { position: absolute; top: 50%; font-size: 34px; background: transparent; border: none; }
 #lb-prev { left: 16px; } #lb-next { right: 16px; }
+.node .exp { cursor: pointer; }
+.node .exp rect { fill: #111c; stroke: var(--accent); stroke-width: 1.2; }
+.node .exp text { fill: #bff5d2; font-size: 12px; font-weight: 700; }
+.node .exp:hover rect { fill: var(--accent2); }

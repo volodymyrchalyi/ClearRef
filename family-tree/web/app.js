@@ -1,7 +1,7 @@
 /* Родинне дерево — пілот. Без зовнішніх бібліотек. */
 "use strict";
 
-const CARD_W = 172, CARD_H = 60, GAP = 26, SPOUSE_GAP = 14, ROW_H = 150;
+const CARD_W = 144, CARD_H = 158, GAP = 22, SPOUSE_GAP = 12, ROW_H = 270, PH_W = 120, PH_H = 84;
 const SVGNS = "http://www.w3.org/2000/svg";
 
 let DATA = null;          // увесь family.json
@@ -12,6 +12,12 @@ let POS = {};             // id -> {x, y}
 let selected = null;
 let view = { x: 0, y: 0, k: 1 };
 let saveTimer = null;
+const DEFAULTS = { orient: "up", bg: "#1d1d1d", grid: "dots", gridStep: 16, gridColor: "#525252",
+  lineStyle: "curve", lineWidth: 2.2, father: "#4da3ff", mother: "#ff6fae", unknown: "#c8c8c8", spouse: "#d8c27a" };
+let S = { ...DEFAULTS };
+let tool = "select", drawColor = "#ff5252", drawWidth = 3;
+let history = [];
+let mode = "all", focusId = null, expanded = new Set(), VIS = null; // основне дерево
 
 const $ = (id) => document.getElementById(id);
 
@@ -46,11 +52,21 @@ function year(ev) {
   return m ? m[1] : "";
 }
 function fullName(p) {
-  const n = [p.given, p.surname].filter(Boolean).join(" ").trim();
+  const n = [p.given, p.patronymic, p.surname].filter(Boolean).join(" ").trim();
   return n || p.latin || "Без імені";
 }
 function years(p) {
   const b = year(p.birth), d = year(p.death);
+  if (p.living) return b ? b + " –" : "";
+  if (b || d) return (b || "?") + " – " + (d || "?");
+  return "†";
+}
+function cardDate(ev) { // повна дата, якщо відомі день і місяць, інакше лише рік
+  if (!ev || !ev.date) return "";
+  return /^\d{2}\.\d{2}\.\d{4}$/.test(ev.date) ? ev.date : year(ev);
+}
+function cardYears(p) {
+  const b = cardDate(p.birth), d = cardDate(p.death);
   if (p.living) return b ? b + " –" : "";
   if (b || d) return (b || "?") + " – " + (d || "?");
   return "†";
@@ -69,6 +85,38 @@ function emptyPerson(sex) {
     birth: null, death: null, sources: {}, dossier: { notes: "", memories: [], photos: [], documents: [], sections: [] } };
 }
 
+/* ---------- по батькові ---------- */
+const PATR_EXC = { "Яків": ["Якович", "Яківна"], "Кузьма": ["Кузьмич", "Кузьмівна"], "Ілля": ["Ілліч", "Іллівна"], "Лука": ["Лукич", "Луківна"] };
+const PATR_STEM = { "Григорій": "Григор", "Євгеній": "Євген", "Федір": "Федор", "Микола": "Миколай", "Тіхон": "Тихон", "Данііл": "Даниїл" };
+function patronymicFrom(father, sex) {
+  const n = (father || "").trim();
+  if (!n || n === "-") return "";
+  if (PATR_EXC[n]) return PATR_EXC[n][sex === "F" ? 1 : 0];
+  let st = PATR_STEM[n] || n;
+  if (/[оа]$/.test(st)) st = st.slice(0, -1);
+  if (sex === "F") {
+    if (st.endsWith("ій")) return st.slice(0, -1) + "ївна";
+    if (st.endsWith("й")) return st.slice(0, -1) + "ївна";
+    if (st.endsWith("ь")) return st.slice(0, -1) + "івна";
+    return st + "івна";
+  }
+  return st + "ович";
+}
+function fatherOf(id) {
+  for (const f of IDX[id].asChild) { const d = f.partners.find((x) => P[x] && P[x].sex === "M"); if (d) return P[d]; }
+  return null;
+}
+function fillPatronymics() { // один раз: для тих, у кого поля ще немає
+  let n = 0;
+  for (const id in P) {
+    if (P[id].patronymic !== undefined) continue;
+    const f = fatherOf(id);
+    P[id].patronymic = f ? patronymicFrom(f.given, P[id].sex) : "";
+    n++;
+  }
+  return n;
+}
+
 /* ---------- індекси ---------- */
 function buildIndex() {
   IDX = {};
@@ -83,12 +131,47 @@ function spousesOf(id) { return [...new Set(IDX[id].asPartner.flatMap((f) => f.p
 function childrenOf(id) { return [...new Set(IDX[id].asPartner.flatMap((f) => f.children))]; }
 function siblingsOf(id) { return [...new Set(IDX[id].asChild.flatMap((f) => f.children.filter((x) => x !== id)))]; }
 
+/* ---------- основне дерево ---------- */
+function posKey() { return VIS ? S.orient + "/main" : S.orient; }
+function computeVisible() {
+  if (mode !== "main" || !P[focusId]) { VIS = null; return; }
+  const V = new Set();
+  const addWithSpouses = (id) => { V.add(id); spousesOf(id).forEach((s) => V.add(s)); };
+  const up = (id) => parentsOf(id).forEach((p) => { if (!V.has(p)) { V.add(p); up(p); } });
+  V.add(focusId); up(focusId);
+  const down = (id) => { addWithSpouses(id); childrenOf(id).forEach(down); };
+  down(focusId);
+  expanded.forEach((id) => {
+    if (!V.has(id)) return;
+    siblingsOf(id).forEach(addWithSpouses);
+    childrenOf(id).forEach(addWithSpouses);
+  });
+  // розгорнуті, що стали видимими пізніше (брат розгорнутого)
+  let grew = true;
+  while (grew) { grew = false; expanded.forEach((id) => { if (V.has(id)) [...siblingsOf(id), ...childrenOf(id)].forEach((x) => { if (!V.has(x)) { addWithSpouses(x); grew = true; } }); }); }
+  VIS = V;
+}
+function hiddenCount(id) {
+  return new Set([...siblingsOf(id), ...childrenOf(id)].filter((x) => !VIS.has(x))).size;
+}
+function setMode(m, focus) {
+  mode = m;
+  if (focus) focusId = focus;
+  if (!focusId) focusId = DATA.root;
+  if (m === "main" && focus) expanded.clear();
+  $("btn-mode").textContent = mode === "main" ? "Показати всіх" : "Основне дерево";
+  $("btn-mode").classList.toggle("primary", mode === "main");
+  layout(); render();
+  centerOn(focusId);
+}
+
 /* ---------- автоматичне розкладання ---------- */
 function layout() {
-  const ids = Object.keys(P);
+  computeVisible();
+  const ids = Object.keys(P).filter((id) => !VIS || VIS.has(id));
   const gen = {};
   const order = [];
-  const start = P[DATA.root] ? DATA.root : ids[0];
+  const start = VIS && focusId ? focusId : P[DATA.root] ? DATA.root : ids[0];
   const visit = (s) => {
     gen[s] = gen[s] ?? 0;
     const q = [s];
@@ -96,7 +179,7 @@ function layout() {
       const id = q.shift();
       order.push(id);
       const g = gen[id];
-      const push = (o, gg) => { if (gen[o] === undefined) { gen[o] = gg; q.push(o); } };
+      const push = (o, gg) => { if (gen[o] === undefined && (!VIS || VIS.has(o))) { gen[o] = gg; q.push(o); } };
       IDX[id].asPartner.forEach((f) => { f.partners.forEach((o) => push(o, g)); f.children.forEach((o) => push(o, g + 1)); });
       IDX[id].asChild.forEach((f) => { f.partners.forEach((o) => push(o, g - 1)); f.children.forEach((o) => push(o, g)); });
     }
@@ -177,8 +260,11 @@ function layout() {
   const minG = Math.min(...gens);
   POS = {};
   for (const id of ids) {
-    const auto = { x: X[id] - minX, y: (gen[id] - minG) * ROW_H };
-    POS[id] = P[id].pos ? { x: P[id].pos.x, y: P[id].pos.y } : auto;
+    const maxG = Math.max(...gens);
+    const row = S.orient === "up" ? maxG - gen[id] : gen[id] - minG; // "up": наймолодші зверху
+    const auto = { x: X[id] - minX, y: row * ROW_H };
+    const mp = P[id].pos;
+    POS[id] = mp && (mp.o || "down") === posKey() ? { x: mp.x, y: mp.y } : auto;
   }
 }
 function orderCouple(c) {
@@ -203,34 +289,7 @@ function render() {
   const hl = new Set();
   if (selected && P[selected]) [selected, ...parentsOf(selected), ...childrenOf(selected), ...spousesOf(selected)].forEach((x) => hl.add(x));
 
-  const busCount = {};
-  F.forEach((f) => {
-    const ps = f.partners.filter((id) => POS[id]);
-    const ch = f.children.filter((id) => POS[id]);
-    const famHl = selected && (f.partners.includes(selected) || f.children.includes(selected));
-    if (ps.length === 2) {
-      const [a, b] = ps.map((id) => POS[id]).sort((p, q) => p.x - q.x);
-      if (Math.abs(a.y - b.y) < 1) {
-        edges.append(sv("path", { class: "edge marriage" + (famHl ? " hl" : ""),
-          d: `M${a.x + CARD_W} ${a.y + CARD_H / 2} H${b.x}` }));
-      }
-    }
-    if (!ch.length || !ps.length) return;
-    let ax, ay;
-    const pp = ps.map((id) => POS[id]);
-    if (pp.length === 2 && Math.abs(pp[0].y - pp[1].y) < 1) {
-      const [a, b] = pp.sort((p, q) => p.x - q.x);
-      ax = (a.x + CARD_W + b.x) / 2; ay = a.y + CARD_H / 2;
-    } else { ax = pp[0].x + CARD_W / 2; ay = pp[0].y + CARD_H; }
-    const top = Math.min(...ch.map((id) => POS[id].y));
-    const bottom = Math.max(...pp.map((p) => p.y)) + CARD_H;
-    const slot = busCount[top] = (busCount[top] || 0) + 1; // різні сім'ї — на різній висоті
-    const busY = (top > bottom ? bottom + (top - bottom) / 2 : top - 20) + ((slot % 5) - 2) * 9;
-    const xs = ch.map((id) => POS[id].x + CARD_W / 2);
-    let d = `M${ax} ${ay} V${busY} M${Math.min(ax, ...xs)} ${busY} H${Math.max(ax, ...xs)}`;
-    ch.forEach((id) => (d += ` M${POS[id].x + CARD_W / 2} ${busY} V${POS[id].y}`));
-    edges.append(sv("path", { class: "edge" + (famHl ? " hl" : ""), d }));
-  });
+  drawEdges(edges);
 
   for (const id in P) {
     const p = P[id], pos = POS[id];
@@ -238,33 +297,108 @@ function render() {
     const g = sv("g", { class: `node ${p.sex || ""}${id === selected ? " sel" : ""}${id === DATA.root ? " root" : ""}${hl.has(id) && id !== selected ? " hl" : ""}`,
       transform: `translate(${pos.x},${pos.y})`, "data-id": id });
     g.append(sv("rect", { class: "card", width: CARD_W, height: CARD_H, rx: 10 }));
-    g.append(sv("rect", { class: "bar", x: 0, y: 8, width: 3, height: CARD_H - 16, rx: 1.5 }));
+    g.append(sv("rect", { class: "bar", x: 8, y: CARD_H - 4, width: CARD_W - 16, height: 3, rx: 1.5 }));
     const photo = mainPhoto(p);
-    const ph = sv("g", { transform: "translate(7,6)" });
+    const ph = sv("g", { transform: `translate(${(CARD_W - PH_W) / 2},6)` });
+    ph.append(sv("rect", { class: "avatar", width: PH_W, height: PH_H, rx: 8 }));
     if (photo && isImage(photo)) {
-      ph.append(sv("rect", { class: "avatar", width: 48, height: 48, rx: 8 }));
-      ph.append(sv("image", { href: photoUrl(photo), width: 48, height: 48, preserveAspectRatio: "xMidYMin slice", "clip-path": "url(#clip-photo)" }));
+      ph.append(sv("image", { href: photoUrl(photo), width: PH_W, height: PH_H, preserveAspectRatio: "xMidYMin slice", "clip-path": "url(#clip-photo)" }));
     } else {
-      ph.append(sv("rect", { class: "avatar", width: 48, height: 48, rx: 8 }));
-      const t = sv("text", { class: "ini", x: 24, y: 30 }); t.textContent = initials(p); ph.append(t);
+      const t = sv("text", { class: "ini", x: PH_W / 2, y: PH_H / 2 + 9 }); t.textContent = initials(p); ph.append(t);
     }
     g.append(ph);
-    const t1 = sv("text", { class: "name", x: 62, y: 21 }); t1.textContent = clip(p.given || (p.surname ? "" : "Без імені"), 15);
-    const t2 = sv("text", { class: "surname", x: 62, y: 37 }); t2.textContent = clip(p.surname || "", 16);
-    const t3 = sv("text", { class: "years", x: 62, y: 52 }); t3.textContent = years(p);
-    g.append(t1, t2, t3);
+    const line = (cls, y, txt, n) => { const t = sv("text", { class: cls, x: CARD_W / 2, y }); t.textContent = clip(txt, n); g.append(t); };
+    line("name", 107, p.given || (p.surname ? "" : "Без імені"), 17);
+    line("patr", 121, p.patronymic || "", 19);
+    line("surname", 135, p.surname || "", 18);
+    line("years", 149, cardYears(p), 26);
+    if (VIS) {
+      const hid = hiddenCount(id);
+      if (hid || expanded.has(id)) {
+        const b = sv("g", { class: "exp", transform: `translate(${CARD_W - 40},${PH_H - 12})`, "data-id": id });
+        b.append(sv("rect", { width: 36, height: 18, rx: 9 }));
+        const t = sv("text", { x: 18, y: 13 }); t.textContent = expanded.has(id) ? "−" : "+" + hid; b.append(t);
+        const ttl = sv("title"); ttl.textContent = expanded.has(id) ? "Згорнути родичів" : "Показати братів, сестер і дітей"; b.append(ttl);
+        g.append(b);
+      }
+    }
+    if (p.mark) g.append(sv("path", { d: `M${CARD_W - 26} 0 H${CARD_W - 10} V22 L${CARD_W - 18} 16 L${CARD_W - 26} 22 Z`, fill: p.mark, stroke: "#0008" }));
     const mem = (p.dossier.memories || []).length;
-    if (mem) g.append(sv("circle", { class: "badge", cx: CARD_W - 9, cy: 9, r: 4 }));
+    if (mem) g.append(sv("circle", { class: "badge", cx: 14, cy: 14, r: 4.5, stroke: "#000a" }));
     nodes.append(g);
   }
   applyView();
+}
+function sexColor(id) { const x = P[id] && P[id].sex; return x === "M" ? S.father : x === "F" ? S.mother : S.unknown; }
+function mixColor(a, b) {
+  const h = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const A = h(a), B = h(b);
+  return "#" + A.map((v, i) => Math.round((v + B[i]) / 2).toString(16).padStart(2, "0")).join("");
+}
+let gradN = 0;
+function gradient(defs, x1, y1, x2, y2, c1, c2) {
+  const id = "g" + gradN++;
+  const g = sv("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1, y1, x2, y2 });
+  g.append(sv("stop", { offset: "0", "stop-color": c1 }), sv("stop", { offset: "1", "stop-color": c2 }));
+  defs.append(g);
+  return "url(#" + id + ")";
+}
+function drawEdges(edges) {
+  gradN = 0;
+  const defs = sv("defs"); edges.append(defs);
+  const up = S.orient === "up";
+  const w = S.lineWidth;
+  const dim = selected ? 0.22 : 1;
+  const busCount = {};
+  const curve = S.lineStyle === "curve";
+  F.forEach((f) => {
+    const ps = f.partners.filter((id) => POS[id]);
+    const ch = f.children.filter((id) => POS[id]);
+    const on = !selected || f.partners.includes(selected) || f.children.includes(selected);
+    const op = on ? 1 : dim, ww = on && selected ? w * 1.6 : w;
+    if (ps.length === 2) {
+      const [a, b] = ps.map((id) => POS[id]).sort((p, q) => p.x - q.x);
+      if (Math.abs(a.y - b.y) < 1) edges.append(sv("path", { class: "edge", stroke: S.spouse, "stroke-width": ww * 0.8, opacity: op,
+        "stroke-dasharray": "5 4", d: `M${a.x + CARD_W} ${a.y + CARD_H / 2} H${b.x}` }));
+    }
+    if (!ch.length || !ps.length) return;
+    // точки виходу з батьків і входу в дітей (залежно від орієнтації)
+    const pa = ps.map((id) => ({ id, x: POS[id].x + CARD_W / 2, y: POS[id].y + (up ? 0 : CARD_H) }));
+    const ca = ch.map((id) => ({ id, x: POS[id].x + CARD_W / 2, y: POS[id].y + (up ? CARD_H : 0) }));
+    const pEdge = up ? Math.min(...pa.map((a) => a.y)) : Math.max(...pa.map((a) => a.y));
+    const cEdge = up ? Math.max(...ca.map((a) => a.y)) : Math.min(...ca.map((a) => a.y));
+    const slot = busCount[Math.round(cEdge)] = (busCount[Math.round(cEdge)] || 0) + 1;
+    const jx = pa.reduce((s, a) => s + a.x, 0) / pa.length;
+    const jy = pEdge + (cEdge - pEdge) * 0.42 + ((slot % 5) - 2) * 7 * (up ? -1 : 1);
+    const mix = pa.length === 2 ? mixColor(sexColor(pa[0].id), sexColor(pa[1].id)) : sexColor(pa[0].id);
+    const path = (x1, y1, x2, y2) => curve
+      ? `M${x1} ${y1} C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`
+      : `M${x1} ${y1} V${y2 === jy ? y2 : (y1 + y2) / 2} H${x2} V${y2}`;
+    pa.forEach((a) => edges.append(sv("path", { class: "edge", stroke: sexColor(a.id), "stroke-width": ww, opacity: op,
+      d: curve ? path(a.x, a.y, jx, jy) : `M${a.x} ${a.y} V${jy} H${jx}` })));
+    ca.forEach((c) => {
+      const d = curve ? path(jx, jy, c.x, c.y) : `M${jx} ${jy} H${c.x} V${c.y}`;
+      const stroke = Math.abs(c.x - jx) < 1 && curve ? sexColor(c.id) : gradient(defs, jx, jy, c.x, c.y, mix, sexColor(c.id));
+      edges.append(sv("path", { class: "edge", stroke, "stroke-width": ww, opacity: op, d }));
+    });
+    edges.append(sv("circle", { cx: jx, cy: jy, r: ww * 1.6, fill: mix, opacity: op }));
+  });
 }
 function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
 /* ---------- полотно: рух і масштаб ---------- */
 function applyView() {
   $("viewport").setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
+  const st = $("stage"), step = S.gridStep * view.k;
+  st.style.backgroundColor = S.bg;
+  if (S.grid === "none" || step < 4) st.style.backgroundImage = "none";
+  else if (S.grid === "lines") st.style.backgroundImage =
+    `linear-gradient(to right, ${S.gridColor} 1px, transparent 1px), linear-gradient(to bottom, ${S.gridColor} 1px, transparent 1px)`;
+  else st.style.backgroundImage = `radial-gradient(${S.gridColor} ${Math.max(0.8, Math.min(1.6, view.k))}px, transparent ${Math.max(0.8, Math.min(1.6, view.k))}px)`;
+  st.style.backgroundSize = `${step}px ${step}px`;
+  st.style.backgroundPosition = `${view.x}px ${view.y}px`;
 }
+
 function stageSize() {
   const r = $("canvas").getBoundingClientRect();
   const w = r.width - ($("dossier").hidden ? 0 : 440);
@@ -289,30 +423,73 @@ function fitAll() {
   applyView();
 }
 function zoomAt(f, sx, sy) {
-  const k = Math.min(3, Math.max(0.06, view.k * f));
+  const k = Math.min(6, Math.max(0.06, view.k * f));
   const r = $("canvas").getBoundingClientRect();
   if (sx === undefined) { sx = r.width / 2; sy = r.height / 2; }
   view.x = sx - (sx - view.x) * (k / view.k);
   view.y = sy - (sy - view.y) * (k / view.k);
   view.k = k; applyView();
 }
+
+const DRAW_TOOLS = ["pen", "rect", "ellipse", "arrow"];
+function toWorld(e) {
+  const r = $("canvas").getBoundingClientRect();
+  return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k };
+}
 function setupCanvas() {
   const c = $("canvas");
   let drag = null;
+  c.addEventListener("contextmenu", (e) => e.preventDefault());
   c.addEventListener("wheel", (e) => {
     e.preventDefault();
     const r = c.getBoundingClientRect();
     zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
   c.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
+    const pan = e.button === 1 || e.button === 2;
+    if (e.button !== 0 && !pan) return;
     const node = e.target.closest(".node");
-    drag = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, id: node ? node.dataset.id : null, moved: false };
+    const w = toWorld(e);
+    const exp = !pan && e.target.closest(".exp");
+    if (exp) {
+      const id = exp.dataset.id;
+      expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+      const before = POS[id] && { ...POS[id] };
+      layout(); render();
+      if (before && POS[id]) { view.x += (before.x - POS[id].x) * view.k; view.y += (before.y - POS[id].y) * view.k; applyView(); }
+      return;
+    }
+    if (!pan && tool === "erase") {
+      const d = e.target.closest("#drawings > *");
+      if (d) { const i = +d.dataset.i; history.push({ op: "del", item: DATA.drawings[i], at: i }); DATA.drawings.splice(i, 1); renderDrawings(); markDirty(); }
+      return;
+    }
+    if (!pan && tool === "mark") {
+      if (node) { const p = P[node.dataset.id]; p.mark = p.mark === drawColor ? undefined : drawColor; if (!p.mark) delete p.mark; render(); markDirty(); }
+      return;
+    }
+    if (!pan && tool === "text") { e.preventDefault(); askText(e.clientX, e.clientY, w); return; }
+    if (!pan && DRAW_TOOLS.includes(tool)) {
+      drag = { draw: { type: tool, color: drawColor, width: drawWidth, pts: [[w.x, w.y]] } };
+      c.setPointerCapture(e.pointerId);
+      return;
+    }
+    drag = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, id: !pan && node ? node.dataset.id : null, moved: false };
     if (drag.id) { drag.px = POS[drag.id].x; drag.py = POS[drag.id].y; }
     c.setPointerCapture(e.pointerId);
   });
   c.addEventListener("pointermove", (e) => {
     if (!drag) return;
+    if (drag.draw) {
+      const w = toWorld(e), pts = drag.draw.pts;
+      if (drag.draw.type === "pen") pts.push([w.x, w.y]); else pts[1] = [w.x, w.y];
+      if (e.shiftKey && drag.draw.type !== "pen" && drag.draw.type !== "arrow") { // квадрат / коло
+        const [a, b] = pts; const s = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+        pts[1] = [a[0] + Math.sign(b[0] - a[0] || 1) * s, a[1] + Math.sign(b[1] - a[1] || 1) * s];
+      }
+      const dr = $("draft"); dr.textContent = ""; dr.append(drawingEl(drag.draw));
+      return;
+    }
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
@@ -327,9 +504,16 @@ function setupCanvas() {
   c.addEventListener("pointerup", () => {
     if (!drag) return;
     c.classList.remove("panning");
-    if (drag.id && drag.moved) {
+    if (drag.draw) {
+      $("draft").textContent = "";
+      const d = drag.draw;
+      if (d.pts.length > 1) {
+        d.pts = d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+        DATA.drawings.push(d); history.push({ op: "add", item: d }); renderDrawings(); markDirty();
+      }
+    } else if (drag.id && drag.moved) {
       const p = POS[drag.id];
-      P[drag.id].pos = { x: Math.round(p.x), y: Math.round(p.y) };
+      P[drag.id].pos = { x: Math.round(p.x), y: Math.round(p.y), o: posKey() };
       markDirty();
     } else if (drag.id) {
       openDossier(drag.id);
@@ -339,6 +523,89 @@ function setupCanvas() {
     drag = null;
   });
 }
+
+/* ---------- малювання на полотні ---------- */
+function drawingEl(d) {
+  const st = { stroke: d.color, "stroke-width": d.width, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  const [a, b] = [d.pts[0], d.pts[d.pts.length - 1]];
+  if (d.type === "pen") return sv("path", { ...st, d: "M" + d.pts.map((p) => p.join(" ")).join(" L") });
+  if (d.type === "rect") return sv("rect", { ...st, x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]), rx: 6 });
+  if (d.type === "ellipse") return sv("ellipse", { ...st, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, rx: Math.abs(b[0] - a[0]) / 2, ry: Math.abs(b[1] - a[1]) / 2 });
+  if (d.type === "arrow") {
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 10 + d.width * 3;
+    const h1 = [b[0] - L * Math.cos(ang - 0.45), b[1] - L * Math.sin(ang - 0.45)], h2 = [b[0] - L * Math.cos(ang + 0.45), b[1] - L * Math.sin(ang + 0.45)];
+    return sv("path", { ...st, d: `M${a.join(" ")} L${b.join(" ")} M${h1.join(" ")} L${b.join(" ")} L${h2.join(" ")}` });
+  }
+  if (d.type === "text") {
+    const t = sv("text", { x: a[0], y: a[1], fill: d.color, "font-size": d.size || 18, "font-weight": 600, "paint-order": "stroke", stroke: "#000a", "stroke-width": 3 });
+    t.textContent = d.text; return t;
+  }
+  return sv("g");
+}
+function renderDrawings() {
+  const g = $("drawings"); g.textContent = "";
+  DATA.drawings.forEach((d, i) => { const e = drawingEl(d); e.dataset.i = i; g.append(e); });
+}
+function askText(cx, cy, w) {
+  const inp = el("input", { class: "text-input", placeholder: "Текст і Enter", style: `left:${cx}px;top:${cy - 16}px` });
+  document.body.append(inp); inp.focus();
+  let closed = false;
+  const done = (ok) => {
+    if (closed) return; closed = true;
+    if (ok && inp.value.trim()) {
+      const d = { type: "text", color: drawColor, width: drawWidth, size: 12 + drawWidth * 3, text: inp.value.trim(), pts: [[Math.round(w.x), Math.round(w.y)]] };
+      DATA.drawings.push(d); history.push({ op: "add", item: d }); renderDrawings(); markDirty();
+    }
+    inp.remove();
+  };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); e.stopPropagation(); });
+  inp.addEventListener("blur", () => done(true));
+}
+function undo() {
+  const h = history.pop(); if (!h) return;
+  if (h.op === "add") { const i = DATA.drawings.indexOf(h.item); if (i >= 0) DATA.drawings.splice(i, 1); }
+  else DATA.drawings.splice(h.at, 0, h.item);
+  renderDrawings(); markDirty();
+}
+const SWATCHES = ["#ff5252", "#ffd740", "#69f0ae", "#40c4ff", "#ea80fc", "#ffffff"];
+const WIDTHS = [2, 3, 5, 8];
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll("#toolbox [data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
+  const c = $("canvas");
+  c.classList.toggle("drawmode", DRAW_TOOLS.includes(t) || t === "text");
+  c.classList.toggle("markmode", t === "mark");
+  $("drawings").classList.toggle("erasing", t === "erase");
+}
+function setupToolbox() {
+  document.querySelectorAll("#toolbox [data-tool]").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+  const sw = $("swatches");
+  SWATCHES.forEach((col) => {
+    const d = el("div", { class: "sw" + (col === drawColor ? " on" : ""), style: `background:${col}`, title: col });
+    d.onclick = () => { drawColor = col; sw.querySelectorAll(".sw").forEach((x) => x.classList.toggle("on", x === d)); if (tool === "select") setTool("pen"); };
+    sw.append(d);
+  });
+  $("btn-width").onclick = () => { drawWidth = WIDTHS[(WIDTHS.indexOf(drawWidth) + 1) % WIDTHS.length]; $("btn-width").textContent = drawWidth + "px"; };
+  $("btn-undo").onclick = undo;
+  $("btn-settings").onclick = () => ($("settings").hidden = !$("settings").hidden);
+  $("btn-close-settings").onclick = () => ($("settings").hidden = true);
+  $("btn-reset-settings").onclick = () => { S = { ...DEFAULTS }; DATA.settings = { ...S }; applySettingsUi(); relayoutKeep(); markDirty(); };
+  document.querySelectorAll("#settings [data-s]").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      const k = inp.dataset.s;
+      S[k] = inp.type === "range" ? +inp.value : inp.value;
+      DATA.settings = { ...S };
+      if (k === "orient") { relayoutKeep(); centerOn(selected || DATA.root); } else { render(); }
+      markDirty();
+    });
+  });
+  setTool("select");
+}
+function applySettingsUi() {
+  document.querySelectorAll("#settings [data-s]").forEach((inp) => (inp.value = S[inp.dataset.s]));
+  applyView();
+}
+function relayoutKeep() { layout(); render(); }
 
 /* ---------- збереження ---------- */
 function setStatus(t, err) { const s = $("status"); s.textContent = t; s.classList.toggle("err", !!err); }
@@ -449,6 +716,7 @@ function secMain(p) {
   living.addEventListener("change", () => { p.living = living.checked; fillHead(p); markDirty(); render(); });
   return sec("Основне", null, true, el("div", { class: "grid2" },
     ...field(p, "Ім'я", () => p.given, (v) => (p.given = v)),
+    ...field(p, "По батькові", () => p.patronymic, (v) => (p.patronymic = v)),
     ...field(p, "Прізвище", () => p.surname, (v) => (p.surname = v)),
     ...field(p, "Латиницею", () => p.latin, (v) => (p.latin = v)),
     ...field(p, "Стать", () => p.sex, (v) => (p.sex = v), "select"),
@@ -477,6 +745,7 @@ function secFamily(p) {
     ...(IDX[id].asPartner.length > 1
       ? IDX[id].asPartner.map((f) => el("button", { text: "+ Дитина (з " + (f.partners.filter((x) => x !== id).map((x) => P[x].given || "?").join("") || "—") + ")", onclick: () => addChild(id, f.id) }))
       : [el("button", { text: "+ Дитина", onclick: () => addChild(id) })]),
+    el("button", { text: "🌳 Основне дерево від цієї людини", onclick: () => setMode("main", id) }),
     id !== DATA.root ? el("button", { class: "danger", text: "Видалити людину", onclick: () => deletePerson(id) }) : null,
   );
   return sec("Родина", null, true, ...parts, btns);
@@ -581,7 +850,7 @@ function setupSearch() {
     const q = inp.value.trim().toLowerCase();
     res.textContent = "";
     if (!q) { res.hidden = true; return; }
-    items = Object.values(P).filter((p) => [p.given, p.surname, p.latin, p.birth && p.birth.place].join(" ").toLowerCase().includes(q)).slice(0, 30);
+    items = Object.values(P).filter((p) => [p.given, p.patronymic, p.surname, p.latin, p.birth && p.birth.place].join(" ").toLowerCase().includes(q)).slice(0, 30);
     act = 0;
     items.forEach((p, i) => res.append(el("div", { class: i === act ? "active" : "", text: fullName(p) + "  " + years(p), onmousedown: (e) => { e.preventDefault(); go(p.id); } })));
     if (!items.length) res.append(el("div", { class: "muted", text: "Нікого не знайдено" }));
@@ -603,6 +872,7 @@ function setupSearch() {
 function setupUi() {
   $("btn-home").onclick = () => { centerOn(DATA.root, 1); };
   $("btn-fit").onclick = fitAll;
+  $("btn-mode").onclick = () => setMode(mode === "main" ? "all" : "main", mode === "main" ? null : (selected || focusId || DATA.root));
   $("btn-zoom-in").onclick = () => zoomAt(1.25);
   $("btn-zoom-out").onclick = () => zoomAt(0.8);
   $("btn-layout").onclick = () => {
@@ -620,13 +890,17 @@ function setupUi() {
     if (e.key === "Escape") { if (!$("lightbox").hidden) $("lightbox").hidden = true; else if (!typing) closeDossier(); }
     if (!$("lightbox").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight")) (e.key === "ArrowLeft" ? $("lb-prev") : $("lb-next")).click();
     if (typing) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "я")) { e.preventDefault(); undo(); return; }
+    if (e.key === "Escape") { setTool("select"); $("settings").hidden = true; }
+    const TK = { v: "select", м: "select", b: "pen", и: "pen", r: "rect", к: "rect", e: "ellipse", у: "ellipse", a: "arrow", ф: "arrow", t: "text", е: "text", m: "mark", ь: "mark", x: "erase", ч: "erase" };
+    if (!e.ctrlKey && !e.metaKey && TK[e.key.toLowerCase()]) { setTool(TK[e.key.toLowerCase()]); return; }
     if (e.key === "+" || e.key === "=") zoomAt(1.25);
     if (e.key === "-") zoomAt(0.8);
     if (e.key === "f" || e.key === "F" || e.key === "а" || e.key === "А") fitAll();
     if (e.key === "Home") centerOn(DATA.root, 1);
     if ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "а")) { e.preventDefault(); $("search").focus(); }
   });
-  setupCanvas(); setupSearch();
+  setupCanvas(); setupSearch(); setupToolbox();
 }
 async function start() {
   setupUi();
@@ -636,7 +910,11 @@ async function start() {
     DATA = j.data; P = DATA.people; F = DATA.families;
     F.forEach((f, i) => (f.id = f.id || "F" + i));
     for (const id in P) { const d = P[id].dossier = P[id].dossier || {}; d.photos = d.photos || []; d.memories = d.memories || []; d.documents = d.documents || []; d.sections = d.sections || []; }
-    buildIndex(); layout(); render();
+    S = { ...DEFAULTS, ...(DATA.settings || {}) };
+    DATA.drawings = DATA.drawings || [];
+    buildIndex();
+    if (fillPatronymics()) markDirty();
+    applySettingsUi(); layout(); render(); renderDrawings();
     centerOn(DATA.root, 0.85);
     setStatus(Object.keys(P).length + " людей · дані: " + j.data_dir);
   } catch (e) {

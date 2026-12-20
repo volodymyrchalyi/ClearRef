@@ -14,6 +14,7 @@
     <div id="results" class="results" hidden></div>
   </div>
   <div class="tools">
+    <button id="btn-mode" title="Лише пряма лінія: предки, нащадки й подружжя обраної людини. Братів і сестер розгортай кнопкою «+» на картці">Основне дерево</button>
     <button id="btn-home" title="Показати мене (Home)">До мене</button>
     <button id="btn-fit" title="Показати все дерево (F)">Усе дерево</button>
     <button id="btn-layout" title="Скинути ручні переміщення й розкласти автоматично">Розкласти</button>
@@ -26,15 +27,62 @@
 <main id="stage">
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <clipPath id="clip-photo"><rect x="0" y="0" width="48" height="48" rx="8"/></clipPath>
+      <clipPath id="clip-photo"><rect x="0" y="0" width="120" height="84" rx="8"/></clipPath>
     </defs>
     <g id="viewport">
       <g id="edges"></g>
       <g id="nodes"></g>
+      <g id="drawings"></g>
+      <g id="draft"></g>
     </g>
   </svg>
-  <div id="hint" class="hint">Колесо миші: масштаб · тягни фон: рух · тягни картку: перемістити · клік: досьє · Ctrl+F: пошук · F: усе дерево</div>
+  <div id="hint" class="hint">Колесо миші: масштаб · тягни фон: рух · тягни картку: перемістити · клік: досьє · Ctrl+F: пошук · F: усе дерево · ліва панель: малювання й відмітки</div>
 </main>
+
+<div id="toolbox">
+  <button data-tool="select" title="Вибір і рух (V / Esc)">✋</button>
+  <button data-tool="pen" title="Олівець (B)">✎</button>
+  <button data-tool="rect" title="Прямокутник (R)">▭</button>
+  <button data-tool="ellipse" title="Еліпс (E)">◯</button>
+  <button data-tool="arrow" title="Стрілка (A)">➚</button>
+  <button data-tool="text" title="Текст на полотні (T)">T</button>
+  <button data-tool="mark" title="Відмітка на картці: клік по людині (M)">⚑</button>
+  <button data-tool="erase" title="Гумка: клік по малюнку (X)">⌫</button>
+  <hr>
+  <div id="swatches"></div>
+  <button class="wd" id="btn-width" title="Товщина лінії">3px</button>
+  <hr>
+  <button id="btn-undo" title="Скасувати малювання (Ctrl+Z)">↶</button>
+  <button id="btn-settings" title="Налаштування полотна й ліній">⚙</button>
+</div>
+
+<div id="settings" hidden>
+  <h3>Дерево</h3>
+  <div class="grid2">
+    <label>Напрям</label>
+    <select data-s="orient"><option value="up">Наймолодші зверху</option><option value="down">Предки зверху</option></select>
+    <label>Лінії</label>
+    <select data-s="lineStyle"><option value="curve">Плавні криві</option><option value="straight">Прямі кути</option></select>
+    <label>Товщина ліній</label><input data-s="lineWidth" type="range" min="1" max="5" step="0.2">
+    <label>Від батька</label><input data-s="father" type="color">
+    <label>Від матері</label><input data-s="mother" type="color">
+    <label>Стать невідома</label><input data-s="unknown" type="color">
+    <label>Подружжя</label><input data-s="spouse" type="color">
+  </div>
+  <div class="legend">Лінія до дитини переходить у колір її статі.</div>
+  <h3 style="margin-top:14px">Полотно</h3>
+  <div class="grid2">
+    <label>Колір фону</label><input data-s="bg" type="color">
+    <label>Сітка</label>
+    <select data-s="grid"><option value="dots">Крапки</option><option value="lines">Лінії</option><option value="none">Без сітки</option></select>
+    <label>Крок сітки</label><input data-s="gridStep" type="range" min="8" max="64" step="4">
+    <label>Колір сітки</label><input data-s="gridColor" type="color">
+  </div>
+  <div class="row" style="margin-top:12px; justify-content: space-between">
+    <button id="btn-reset-settings">Як було</button>
+    <button id="btn-close-settings" class="primary">Готово</button>
+  </div>
+</div>
 
 <aside id="dossier" hidden>
   <div class="d-head">
