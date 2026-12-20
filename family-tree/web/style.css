@@ -113,9 +113,10 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 .rel-label { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
 .photos .ph { aspect-ratio: 1; border-radius: 8px; background: #333 center/cover no-repeat; cursor: pointer; position: relative; }
-.photos .ph .x { position: absolute; top: 3px; right: 3px; display: none; padding: 0 6px; font-size: 12px; }
-.photos .ph:hover .x { display: block; }
-.photos .ph .main { position: absolute; left: 3px; bottom: 3px; font-size: 11px; background: #000a; padding: 1px 5px; border-radius: 4px; }
+.photos .ph .tb { position: absolute; left: 3px; right: 3px; bottom: 3px; display: none; gap: 3px; justify-content: center; }
+.photos .ph:hover .tb { display: flex; }
+.photos .ph .tb button { padding: 0 6px; font-size: 12px; background: #000b; }
+.photos .ph .main { position: absolute; left: 3px; top: 3px; font-size: 11px; background: #000a; padding: 1px 5px; border-radius: 4px; }
 .memory { background: #1f1f1f; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .memory .meta { color: var(--muted); font-size: 12px; display: flex; gap: 8px; }
 .memory .meta button { margin-left: auto; padding: 0 6px; font-size: 12px; }

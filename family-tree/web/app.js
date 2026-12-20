@@ -57,7 +57,7 @@ function fullName(p) {
 }
 function years(p) {
   const b = year(p.birth), d = year(p.death);
-  if (p.living) return b ? b + " –" : "";
+  if (p.living) return b || "";
   if (b || d) return (b || "?") + " – " + (d || "?");
   return "†";
 }
@@ -67,7 +67,7 @@ function cardDate(ev) { // повна дата, якщо відомі день �
 }
 function cardYears(p) {
   const b = cardDate(p.birth), d = cardDate(p.death);
-  if (p.living) return b ? b + " –" : "";
+  if (p.living) return b || "";
   if (b || d) return (b || "?") + " – " + (d || "?");
   return "†";
 }
@@ -779,21 +779,39 @@ function secFamily(p) {
   );
   return sec("Родина", null, true, ...parts, btns);
 }
+let photoClip = JSON.parse(localStorage.getItem("ft_photo_clip") || "null"); // скопійоване фото
+function copyPhoto(ph, fromId) {
+  photoClip = { file: ph.file, source: ph.source || "", from: fromId };
+  localStorage.setItem("ft_photo_clip", JSON.stringify(photoClip));
+  setStatus("Фото скопійовано: відкрий іншу людину й натисни «Вставити фото» або Ctrl+V");
+}
+function pastePhoto(p) {
+  if (!photoClip) return;
+  const photos = p.dossier.photos;
+  if (photos.some((x) => x.file === photoClip.file)) { setStatus("Це фото вже є в досьє"); return; }
+  photos.push({ file: photoClip.file, source: photoClip.source }); // кадр обрізки свій для кожної людини
+  markDirty(); render(); openDossier(p.id);
+  setStatus("Фото вставлено. Обріж кадр під цю людину кнопкою ✂");
+}
 function secPhotos(p) {
   const photos = p.dossier.photos;
   const grid = el("div", { class: "photos" }, ...photos.map((ph, i) => {
     const d = el("div", { class: "ph", title: ph.file, style: isImage(ph.file) ? `background-image:url("${photoUrl(ph.file)}")` : "" });
     d.addEventListener("click", () => openLightbox(p, i));
     if (i === 0) d.append(el("span", { class: "main", text: "головне" }));
-    if (isImage(ph.file)) d.append(el("button", { class: "x", style: "left:3px;right:auto;top:3px", text: "✂", title: "Обрізати кадр для картки (оригінал не змінюється)",
-      onclick: (e) => { e.stopPropagation(); openCrop(p, i); } }));
-    else d.append(el("button", { class: "x", text: "★", title: "Зробити головним", onclick: (e) => { e.stopPropagation(); photos.unshift(...photos.splice(i, 1)); markDirty(); openDossier(p.id); } }));
-    d.append(el("button", { class: "x", style: "right:3px;left:auto;top:auto;bottom:3px", text: "✕", title: "Прибрати з досьє (файл лишається на диску)",
-      onclick: (e) => { e.stopPropagation(); photos.splice(i, 1); markDirty(); openDossier(p.id); } }));
+    const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+    d.append(el("div", { class: "tb" },
+      isImage(ph.file) ? el("button", { text: "✂", title: "Обрізати кадр для картки (оригінал не змінюється)", onclick: stop(() => openCrop(p, i)) }) : null,
+      el("button", { text: "⧉", title: "Копіювати, щоб вставити іншій людині (Ctrl+C)", onclick: stop(() => copyPhoto(ph, p.id)) }),
+      i > 0 ? el("button", { text: "★", title: "Зробити головним", onclick: stop(() => { photos.unshift(...photos.splice(i, 1)); markDirty(); render(); openDossier(p.id); }) }) : null,
+      el("button", { text: "✕", title: "Прибрати з досьє (файл лишається на диску)", onclick: stop(() => { photos.splice(i, 1); markDirty(); render(); openDossier(p.id); }) }),
+    ));
     return d;
   }));
-  return sec("Фото", photos.length, photos.length > 0, grid, el("div", { class: "row" },
+  const canPaste = photoClip && photoClip.from !== p.id && !photos.some((x) => x.file === photoClip.file);
+  return sec("Фото", photos.length, photos.length > 0 || canPaste, grid, el("div", { class: "row", style: "flex-wrap:wrap" },
     el("button", { text: "+ Додати фото чи документ", onclick: () => pickFiles(p) }),
+    canPaste ? el("button", { class: "primary", text: "📋 Вставити фото", title: photoClip.file, onclick: () => pastePhoto(p) }) : null,
     photos.length && isImage(photos[0].file) ? el("button", { text: "✂ Кадр для картки", onclick: () => openCrop(p, 0) }) : null));
 }
 function secMemories(p) {
@@ -974,6 +992,8 @@ function setupUi() {
     if (!$("lightbox").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight")) (e.key === "ArrowLeft" ? $("lb-prev") : $("lb-next")).click();
     if (typing) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "z" || e.key === "я" || e.key === "Z")) { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === "v" || e.key === "м") && selected && !$("dossier").hidden && photoClip) { e.preventDefault(); pastePhoto(P[selected]); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "с") && selected && !$("lightbox").hidden && lbList[lbIdx]) { e.preventDefault(); copyPhoto(lbList[lbIdx], selected); return; }
     if ((e.ctrlKey || e.metaKey) && (e.key === "y" || e.key === "н" || (e.shiftKey && (e.key === "Z" || e.key === "z")))) { e.preventDefault(); redo(); return; }
     if (e.key === "Escape") { setTool("select"); $("settings").hidden = true; }
     const TK = { v: "select", м: "select", b: "pen", и: "pen", r: "rect", к: "rect", e: "ellipse", у: "ellipse", a: "arrow", ф: "arrow", t: "text", е: "text", m: "mark", ь: "mark", x: "erase", ч: "erase" };
