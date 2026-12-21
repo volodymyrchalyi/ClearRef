@@ -294,7 +294,7 @@ function render() {
   for (const id in P) {
     const p = P[id], pos = POS[id];
     if (!pos) continue;
-    const g = sv("g", { class: `node ${p.sex || ""}${id === selected ? " sel" : ""}${id === DATA.root ? " root" : ""}${hl.has(id) && id !== selected ? " hl" : ""}`,
+    const g = sv("g", { class: `node ${p.sex || ""}${id === selected ? " sel" : ""}${id === DATA.root ? " root" : ""}${p.unverified ? " unv" : ""}${hl.has(id) && id !== selected ? " hl" : ""}`,
       transform: `translate(${pos.x},${pos.y})`, "data-id": id });
     g.append(sv("rect", { class: "card", width: CARD_W, height: CARD_H, rx: 10 }));
     g.append(sv("rect", { class: "bar", x: 8, y: CARD_H - 4, width: CARD_W - 16, height: 3, rx: 1.5 }));
@@ -313,8 +313,8 @@ function render() {
     }
     g.append(ph);
     const line = (cls, y, txt, n) => { const t = sv("text", { class: cls, x: CARD_W / 2, y }); t.textContent = clip(txt, n); g.append(t); };
-    line("name", 131, p.surname || (p.given ? "" : "Без імені"), 17);
-    line("surname", 145, p.given || "", 18);
+    line("name", 131, p.surname || p.given || "Без імені", 17);
+    line("surname", 145, p.surname ? p.given || "" : "", 18);
     line("patr", 159, p.patronymic || "", 19);
     line("years", 173, cardYears(p), 26);
     if (VIS) {
@@ -743,6 +743,8 @@ function evSet(p, key, part) {
 function secMain(p) {
   const living = el("input", { type: "checkbox", checked: !!p.living, style: "width:auto" });
   living.addEventListener("change", () => { p.living = living.checked; fillHead(p); markDirty(); render(); });
+  const unv = el("input", { type: "checkbox", checked: !p.unverified, style: "width:auto" });
+  unv.addEventListener("change", () => { if (unv.checked) delete p.unverified; else p.unverified = true; markDirty(); openDossier(p.id); });
   return sec("Основне", null, true, el("div", { class: "grid2" },
     ...field(p, "Прізвище", () => p.surname, (v) => (p.surname = v)),
     ...field(p, "Ім'я", () => p.given, (v) => (p.given = v)),
@@ -750,6 +752,8 @@ function secMain(p) {
     ...field(p, "Латиницею", () => p.latin, (v) => (p.latin = v)),
     ...field(p, "Стать", () => p.sex, (v) => (p.sex = v), "select"),
     el("label", { text: "Живий(а)" }), el("div", {}, living),
+    el("label", { text: "Перевірено" }), el("div", {}, unv, el("span", { class: "muted", style: "font-size:12px;margin-left:6px",
+      text: p.unverified ? "ні — дані ще треба звірити" : "так" })),
     ...field(p, "Народження", evField(p, "birth", "date"), evSet(p, "birth", "date")),
     ...field(p, "Місце", evField(p, "birth", "place"), evSet(p, "birth", "place")),
     ...field(p, "Смерть", evField(p, "death", "date"), evSet(p, "death", "date")),
@@ -857,7 +861,10 @@ function secAddSection(p) {
 function secDocs(p) {
   const docs = p.dossier.documents || [];
   return sec("Документи", docs.length, docs.length > 0,
-    el("div", { class: "docs" }, ...docs.map((d) => el("a", { href: photoUrl(d.file), target: "_blank", text: d.file.split("/").pop() }))));
+    el("div", { class: "docs" }, ...docs.map((d) => isImage(d.file)
+      ? el("a", { href: photoUrl(d.file), target: "_blank", class: "doc-img", title: d.title || d.file.split("/").pop() },
+          el("img", { src: photoUrl(d.file), loading: "lazy" }), el("span", { text: d.title || d.file.split("/").pop() }))
+      : el("a", { href: photoUrl(d.file), target: "_blank", text: d.title || d.file.split("/").pop() }))));
 }
 function secSource(p) {
   const fs = p.sources && p.sources.familysearch;
@@ -1051,6 +1058,35 @@ function setupUi() {
   });
   setupCanvas(); setupSearch(); setupToolbox();
 }
+/* ---------- імпорт підготовлених змін (imports/index.json у папці даних) ---------- */
+async function applyImports() {
+  let list;
+  try { const r = await fetch("/photos/imports/index.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return 0; list = await r.json(); }
+  catch (e) { return 0; }
+  const done = DATA.imports_applied = DATA.imports_applied || [];
+  let n = 0;
+  for (const name of list || []) {
+    if (done.includes(name)) continue;
+    try {
+      const r = await fetch("/photos/imports/" + encodeURIComponent(name) + "?t=" + Date.now(), { cache: "no-store" });
+      const imp = await r.json();
+      for (const [id, p] of Object.entries(imp.people || {})) if (!P[id]) {
+        p.dossier = { notes: "", memories: [], photos: [], documents: [], sections: [], ...(p.dossier || {}) }; P[id] = p; n++;
+      }
+      for (const f of imp.families || []) {
+        const ex = F.find((x) => x.id === f.id);
+        if (ex) { for (const c of f.children || []) if (!ex.children.includes(c)) ex.children.push(c); }
+        else F.push({ partners: [], children: [], ...f });
+      }
+      for (const [id, docs] of Object.entries(imp.documents || {})) if (P[id])
+        for (const d of docs) if (!P[id].dossier.documents.some((x) => x.file === d.file)) P[id].dossier.documents.push(d);
+      for (const [id, txt] of Object.entries(imp.notes || {})) if (P[id] && !(P[id].dossier.notes || "").includes(txt))
+        P[id].dossier.notes = (P[id].dossier.notes ? P[id].dossier.notes + "\n\n" : "") + txt;
+      done.push(name); n++;
+    } catch (e) { setStatus("Не вдалося застосувати " + name + ": " + e.message, true); }
+  }
+  return n;
+}
 async function start() {
   setupUi();
   try {
@@ -1063,6 +1099,7 @@ async function start() {
     DATA.drawings = DATA.drawings || [];
     buildIndex();
     if (fillPatronymics() + squareCrops()) markDirty();
+    if (await applyImports()) { buildIndex(); markDirty(); }
     applySettingsUi(); layout(); render(); renderDrawings();
     lastSnap = JSON.stringify(DATA);
     centerOn(DATA.root, 0.85);

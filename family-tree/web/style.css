@@ -154,3 +154,8 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 #dossier.drop::after { content: "Відпусти, щоб додати фото"; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
   background: #1f7a45; color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 15px; pointer-events: none; }
 .node.drop .card { stroke: #3fb96b !important; stroke-width: 4px !important; }
+.node.unv .card { stroke: #e0a92a; stroke-width: 2.4; stroke-dasharray: 10 4 2 4; }
+.node.unv.sel .card { stroke: var(--accent); stroke-width: 2.5; }
+.node.unv.hl .card { stroke: #e0c050; stroke-width: 2.5; }
+.docs .doc-img { display: inline-flex; flex-direction: column; width: 96px; margin: 0 8px 8px 0; font-size: 11px; text-decoration: none; color: var(--muted, #aaa); vertical-align: top; }
+.docs .doc-img img { width: 96px; height: 128px; object-fit: cover; border-radius: 6px; border: 1px solid #444; margin-bottom: 3px; }
