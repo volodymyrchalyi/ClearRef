@@ -43,7 +43,9 @@ function sv(tag, attrs) {
   for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) e.setAttribute(k, v);
   return e;
 }
+const STATIC = !!window.FT_STATIC; // знімок лише для перегляду (без сервера)
 function photoUrl(file) {
+  if (STATIC) return "t/" + ((DATA.thumbs || {})[file] || "none.jpg");
   return "/photos/" + file.split("/").map(encodeURIComponent).join("/");
 }
 function year(ev) {
@@ -450,7 +452,23 @@ function setupCanvas() {
     const r = c.getBoundingClientRect();
     zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
+  const touches = new Map(); let pinch = null;
+  const pinchDist = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  c.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size === 2) { drag = null; pinch = pinchDist(); } } }, true);
+  c.addEventListener("pointermove", (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size === 2) {
+      const q = pinchDist(), r = c.getBoundingClientRect();
+      zoomAt(q.d / pinch.d, q.x - r.left, q.y - r.top);
+      view.x += q.x - pinch.x; view.y += q.y - pinch.y; applyView();
+      pinch = q; e.stopImmediatePropagation();
+    }
+  }, true);
+  const endTouch = (e) => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; };
+  c.addEventListener("pointerup", endTouch, true); c.addEventListener("pointercancel", endTouch, true);
   c.addEventListener("pointerdown", (e) => {
+    if (pinch) return;
     const pan = e.button === 1 || e.button === 2;
     if (e.button !== 0 && !pan) return;
     const node = e.target.closest(".node");
@@ -498,7 +516,7 @@ function setupCanvas() {
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
-    if (drag.id) {
+    if (drag.id && !STATIC) {
       POS[drag.id] = { x: drag.px + dx / view.k, y: drag.py + dy / view.k };
       render();
     } else {
@@ -516,11 +534,11 @@ function setupCanvas() {
         d.pts = d.pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
         DATA.drawings.push(d); renderDrawings(); markDirty();
       }
-    } else if (drag.id && drag.moved) {
+    } else if (drag.id && drag.moved && !STATIC) {
       const p = POS[drag.id];
       P[drag.id].pos = { x: Math.round(p.x), y: Math.round(p.y), o: posKey() };
       markDirty();
-    } else if (drag.id) {
+    } else if (drag.id && !drag.moved) {
       openDossier(drag.id);
     } else if (!drag.moved) {
       selected = null; render();
@@ -635,6 +653,7 @@ function redo() {
   undoStack.push(lastSnap); restore(redoStack.pop());
 }
 function markDirty() {
+  if (STATIC) return;
   clearTimeout(snapTimer); snapTimer = setTimeout(snapshot, 700);
   setStatus("Є зміни…");
   clearTimeout(saveTimer);
@@ -707,6 +726,7 @@ function openDossier(id) {
   fillHead(p);
   const body = $("d-body"); body.textContent = "";
   body.append(secMain(p), secFamily(p), secPhotos(p), secMemories(p), secNotes(p), ...secCustom(p), secDocs(p), secAddSection(p), secSource(p));
+  if (STATIC) body.querySelectorAll("input,textarea,select").forEach((x) => (x.disabled = true));
   render();
 }
 function fillHead(p) {
@@ -1060,6 +1080,7 @@ function setupUi() {
 }
 /* ---------- імпорт підготовлених змін (imports/index.json у папці даних) ---------- */
 async function applyImports() {
+  if (STATIC) return 0;
   let list;
   try { const r = await fetch("/photos/imports/index.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return 0; list = await r.json(); }
   catch (e) { return 0; }
@@ -1103,8 +1124,8 @@ async function applyImports() {
 async function start() {
   setupUi();
   try {
-    const r = await fetch("/api/data");
-    const j = await r.json();
+    const r = await fetch(STATIC ? "data.json" : "/api/data");
+    const j = STATIC ? { data: await r.json(), data_dir: "знімок для перегляду" } : await r.json();
     DATA = j.data; P = DATA.people; F = DATA.families;
     F.forEach((f, i) => (f.id = f.id || "F" + i));
     for (const id in P) { const d = P[id].dossier = P[id].dossier || {}; d.photos = d.photos || []; d.memories = d.memories || []; d.documents = d.documents || []; d.sections = d.sections || []; }
