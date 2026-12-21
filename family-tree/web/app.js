@@ -324,13 +324,14 @@ function render() {
   nodes.textContent = ""; edges.textContent = "";
   const hl = new Set();
   if (selected && P[selected]) [selected, ...parentsOf(selected), ...childrenOf(selected), ...spousesOf(selected)].forEach((x) => hl.add(x));
+  const sib = new Set(selected && P[selected] ? siblingsOf(selected) : []); // брати й сестри — окремим кольором
 
   drawEdges(edges);
 
   for (const id in P) {
     const p = P[id], pos = POS[id];
     if (!pos) continue;
-    const g = sv("g", { class: `node ${p.sex || ""}${id === selected ? " sel" : ""}${id === DATA.root ? " root" : ""}${p.unverified ? " unv" : ""}${hl.has(id) && id !== selected ? " hl" : ""}`,
+    const g = sv("g", { class: `node ${p.sex || ""}${id === selected ? " sel" : ""}${id === DATA.root ? " root" : ""}${p.unverified ? " unv" : ""}${hl.has(id) && id !== selected ? " hl" : ""}${sib.has(id) && !hl.has(id) ? " sib" : ""}`,
       transform: `translate(${pos.x},${pos.y})`, "data-id": id });
     g.append(sv("rect", { class: "card", width: CARD_W, height: CARD_H, rx: 10 }));
     g.append(sv("rect", { class: "bar", x: 8, y: CARD_H - 4, width: CARD_W - 16, height: 3, rx: 1.5 }));

@@ -174,3 +174,4 @@ details.sec > summary .del-sec { margin-left: auto; font-size: 12px; padding: 1p
 @media (max-width: 700px) {
   .static .status { display: block; position: fixed; left: 8px; bottom: 8px; z-index: 30; background: #000c; padding: 4px 10px; border-radius: 12px; font-size: 12px; max-width: 80vw; }
 }
+.node.sib .card, .node.unv.sib .card { stroke: #2fc4e0; stroke-width: 3; }
