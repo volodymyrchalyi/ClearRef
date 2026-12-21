@@ -1075,13 +1075,24 @@ async function applyImports() {
       }
       for (const f of imp.families || []) {
         const ex = F.find((x) => x.id === f.id);
-        if (ex) { for (const c of f.children || []) if (!ex.children.includes(c)) ex.children.push(c); }
+        if (ex) {
+          for (const c of f.children || []) if (!ex.children.includes(c)) ex.children.push(c);
+          for (const q of f.partners || []) if (!ex.partners.includes(q)) ex.partners.push(q);
+        }
         else F.push({ partners: [], children: [], ...f });
       }
       for (const [id, docs] of Object.entries(imp.documents || {})) if (P[id])
         for (const d of docs) if (!P[id].dossier.documents.some((x) => x.file === d.file)) P[id].dossier.documents.push(d);
       for (const [id, txt] of Object.entries(imp.notes || {})) if (P[id] && !(P[id].dossier.notes || "").includes(txt))
         P[id].dossier.notes = (P[id].dossier.notes ? P[id].dossier.notes + "\n\n" : "") + txt;
+      for (const [id, u] of Object.entries(imp.update_unverified || {})) { // лише неперевірені, лише порожні поля
+        const p = P[id]; if (!p || !p.unverified) continue;
+        if (u.surname && !p.surname) p.surname = u.surname;
+        if (u.birth && !(p.birth && p.birth.date)) p.birth = { date: u.birth, place: (p.birth && p.birth.place) || "" };
+        if (u.death && !(p.death && p.death.date)) p.death = { date: u.death, place: (p.death && p.death.place) || "" };
+        if (u.living !== undefined) p.living = u.living;
+        if (u.note && !(p.dossier.notes || "").includes(u.note)) p.dossier.notes = (p.dossier.notes ? p.dossier.notes + "\n" : "") + u.note;
+      }
       done.push(name); n++;
     } catch (e) { setStatus("Не вдалося застосувати " + name + ": " + e.message, true); }
   }
