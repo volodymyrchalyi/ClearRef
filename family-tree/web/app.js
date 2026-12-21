@@ -211,53 +211,87 @@ function layout() {
     clusters[g] = [...m.values()].map(orderCouple);
   });
 
-  // початкові координати
+  // ---- родинні блоки: кожна пара — вузол, діти групою під батьками (за роком народження) ----
   const X = {};
   const width = (c) => c.length * CARD_W + (c.length - 1) * SPOUSE_GAP;
-  const place = (g) => {
-    let x = 0;
-    clusters[g].forEach((c) => { c.forEach((id, i) => (X[id] = x + i * (CARD_W + SPOUSE_GAP))); x += width(c) + GAP; });
+  const byYear = (id) => { const y = parseInt(((P[id].birth && P[id].birth.date) || "").slice(-4), 10); return isNaN(y) ? 9999 : y; };
+  const all = gens.flatMap((g) => clusters[g]);
+  const clOf = {}; all.forEach((c, i) => c.forEach((id) => (clOf[id] = i)));
+  const parentsIn = (id) => parentsOf(id).filter((p) => gen[p] === gen[id] - 1 && clOf[p] !== undefined);
+  // «домашня» сім'я пари: батьки кровного члена (чоловіка, якщо в обох є батьки)
+  const home = all.map((c) => {
+    const withPar = c.filter((id) => parentsIn(id).length);
+    if (!withPar.length) return -1;
+    const m = withPar.find((id) => P[id].sex === "M") || withPar[0];
+    return clOf[parentsIn(m)[0]];
+  });
+  const kids = all.map(() => []);
+  all.forEach((c, i) => { if (home[i] >= 0) kids[home[i]].push(i); });
+  const blood = (i) => all[i].find((id) => parentsIn(id).length && clOf[parentsIn(id)[0]] === home[i]) || all[i][0];
+  kids.forEach((k) => k.sort((a, b) => byYear(blood(a)) - byYear(blood(b))));
+  const W = [];
+  const subW = (i) => {
+    if (W[i] !== undefined) return W[i];
+    W[i] = width(all[i]); // захист від циклів
+    const kw = kids[i].reduce((s, k) => s + subW(k), 0) + Math.max(0, kids[i].length - 1) * GAP;
+    return (W[i] = Math.max(width(all[i]), kw));
   };
-  gens.forEach(place);
-  const cx = (id) => X[id] + CARD_W / 2;
-  const center = (c) => (X[c[0]] + X[c[c.length - 1]] + CARD_W) / 2;
-  const nb = (c, dir) => { // сусіди кластера: dir=-1 батьки, +1 діти
-    const out = [];
-    c.forEach((id) => {
-      if (dir < 0) parentsOf(id).forEach((p) => gen[p] === gen[id] - 1 && out.push(p));
-      else childrenOf(id).forEach((ch) => gen[ch] === gen[id] + 1 && out.push(ch));
-    });
-    return out;
+  const put = (i, left) => {
+    const w = subW(i), k = kids[i];
+    const kw = k.reduce((s, j) => s + subW(j), 0) + Math.max(0, k.length - 1) * GAP;
+    let x = left + (w - kw) / 2;
+    const centers = [];
+    k.forEach((j) => { put(j, x); centers.push((X[all[j][0]] + X[all[j][all[j].length - 1]] + CARD_W) / 2); x += subW(j) + GAP; });
+    const mid = centers.length ? (centers[0] + centers[centers.length - 1]) / 2 : left + w / 2;
+    let l = mid - width(all[i]) / 2;
+    l = Math.max(left, Math.min(l, left + w - width(all[i])));
+    all[i].forEach((id, j) => (X[id] = l + j * (CARD_W + SPOUSE_GAP)));
   };
-
-  // впорядкування (баріцентри) + вирівнювання
-  for (let it = 0; it < 14; it++) {
-    const seq = it % 2 === 0 ? gens : [...gens].reverse();
-    const dir = it % 2 === 0 ? -1 : 1;
-    seq.forEach((g) => {
-      const cs = clusters[g];
-      const want = cs.map((c) => {
-        const n = nb(c, dir).length ? nb(c, dir) : nb(c, -dir);
-        return n.length ? n.reduce((s, id) => s + cx(id), 0) / n.length : center(c);
-      });
-      const idx = cs.map((_, i) => i).sort((a, b) => want[a] - want[b] || a - b);
-      clusters[g] = idx.map((i) => cs[i]);
-      const w = idx.map((i) => want[i]);
-      // розміщуємо з мінімальними відступами: прохід уперед і назад, потім середнє
-      const cl = clusters[g];
-      const fw = [], bw = [];
-      let edge = -Infinity;
-      cl.forEach((c, i) => { const l = Math.max(w[i] - width(c) / 2, edge); fw.push(l); edge = l + width(c) + GAP; });
-      edge = Infinity;
-      for (let i = cl.length - 1; i >= 0; i--) { const l = Math.min(w[i] - width(cl[i]) / 2, edge - width(cl[i])); bw[i] = l; edge = l - GAP; }
-      let prev = -Infinity;
-      cl.forEach((c, i) => {
-        let l = Math.max((fw[i] + bw[i]) / 2, prev);
-        c.forEach((id, j) => (X[id] = l + j * (CARD_W + SPOUSE_GAP)));
-        prev = l + width(c) + GAP;
-      });
-    });
+  // корені (пари без батьків у дереві); пов'язані шлюбами гілки ставимо поруч
+  const rootOf = all.map((_, i) => { let r = i, n = 0; while (home[r] >= 0 && n++ < 500) r = home[r]; return r; });
+  const roots = [...new Set(rootOf)];
+  const link = new Map(roots.map((r) => [r, new Set()]));
+  all.forEach((c, i) => c.forEach((id) => parentsIn(id).forEach((p) => {
+    const a = rootOf[i], b = rootOf[clOf[p]];
+    if (a !== b) { link.get(a).add(b); link.get(b).add(a); }
+  })));
+  const startRoot = clOf[start] !== undefined ? rootOf[clOf[start]] : roots[0];
+  const seq = [], seen = new Set();
+  const walk = (r) => { if (seen.has(r)) return; seen.add(r); seq.push(r); [...link.get(r)].sort((a, b) => subW(b) - subW(a)).forEach(walk); };
+  walk(startRoot); roots.forEach(walk);
+  // кожну гілку кладемо якомога ближче до родичів, з якими вона пов'язана шлюбом, без накладань (по рядках)
+  const members = new Map(roots.map((r) => [r, []]));
+  all.forEach((c, i) => members.get(rootOf[i]).push(i));
+  const occ = {}; // gen -> [[l, r]]
+  const placed = new Set();
+  const rowsOf = (r) => { // інтервали гілки по рядках
+    const m = {};
+    members.get(r).forEach((i) => { const g = gen[all[i][0]]; (m[g] = m[g] || []).push([X[all[i][0]], X[all[i][all[i].length - 1]] + CARD_W]); });
+    return m;
+  };
+  const ok = (rr, sh) => {
+    for (const g in rr) for (const [a, b] of rr[g]) for (const [c, d] of occ[g] || []) if (a + sh < d + GAP && b + sh > c - GAP) return false;
+    return true;
+  };
+  for (const r of seq) {
+    put(r, 0);
+    const rr = rowsOf(r);
+    let want = 0, n = 0; // бажаний зсув: батьки над дитиною, що вже стоїть
+    members.get(r).forEach((i) => all[i].forEach((id) => {
+      childrenOf(id).forEach((ch) => { if (placed.has(clOf[ch]) && gen[ch] === gen[id] + 1) { want += X[ch] - X[id]; n++; } });
+      parentsIn(id).forEach((p) => { if (placed.has(clOf[p])) { want += X[p] - X[id]; n++; } });
+    }));
+    const rightmost = Object.values(occ).flat().reduce((m, [, b]) => Math.max(m, b), -Infinity);
+    want = n ? want / n : isFinite(rightmost) ? rightmost + GAP * 3 : 0;
+    let best = null;
+    const cands = [want];
+    for (const g in rr) for (const [a, b] of rr[g]) for (const [c, d] of occ[g] || []) cands.push(d + GAP - a, c - GAP - b);
+    for (const sh of cands) if ((best === null || Math.abs(sh - want) < Math.abs(best - want)) && ok(rr, sh)) best = sh;
+    members.get(r).forEach((i) => all[i].forEach((id) => (X[id] += best)));
+    for (const g in rr) (occ[g] = occ[g] || []).push(...rr[g].map(([a, b]) => [a + best, b + best]));
+    members.get(r).forEach((i) => placed.add(i));
   }
+  const gens2 = gens;
   const minX = Math.min(...Object.values(X));
   const minG = Math.min(...gens);
   POS = {};
