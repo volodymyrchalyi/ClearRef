@@ -1085,6 +1085,8 @@ async function applyImports() {
         for (const d of docs) if (!P[id].dossier.documents.some((x) => x.file === d.file)) P[id].dossier.documents.push(d);
       for (const [id, txt] of Object.entries(imp.notes || {})) if (P[id] && !(P[id].dossier.notes || "").includes(txt))
         P[id].dossier.notes = (P[id].dossier.notes ? P[id].dossier.notes + "\n\n" : "") + txt;
+      for (const [id, phs] of Object.entries(imp.photos || {})) if (P[id]) // нові фото: головне лише якщо фото ще не було
+        for (const ph of phs) if (!P[id].dossier.photos.some((x) => x.file === ph.file)) P[id].dossier.photos.push(ph);
       for (const [id, u] of Object.entries(imp.update_unverified || {})) { // лише неперевірені, лише порожні поля
         const p = P[id]; if (!p || !p.unverified) continue;
         if (u.surname && !p.surname) p.surname = u.surname;
