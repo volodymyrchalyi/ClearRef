@@ -83,7 +83,7 @@ function mainPhoto(p) {
 function isImage(file) { return /\.(jpe?g|png|gif|webp|bmp)$/i.test(file); }
 function newId() { return "N" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase(); }
 function emptyPerson(sex) {
-  return { id: newId(), given: "", surname: "", latin: "", sex: sex || "", living: true,
+  return { id: newId(), given: "", surname: "", latin: "", sex: sex || "", living: true, ...(STATIC ? { unverified: true } : {}),
     birth: null, death: null, sources: {}, dossier: { notes: "", memories: [], photos: [], documents: [], sections: [] } };
 }
 
@@ -653,7 +653,7 @@ function redo() {
   undoStack.push(lastSnap); restore(redoStack.pop());
 }
 function markDirty() {
-  if (STATIC) return;
+  if (STATIC) { cloudQueue(); return; }
   clearTimeout(snapTimer); snapTimer = setTimeout(snapshot, 700);
   setStatus("Є зміни…");
   clearTimeout(saveTimer);
@@ -726,7 +726,9 @@ function openDossier(id) {
   fillHead(p);
   const body = $("d-body"); body.textContent = "";
   body.append(secMain(p), secFamily(p), secPhotos(p), secMemories(p), secNotes(p), ...secCustom(p), secDocs(p), secAddSection(p), secSource(p));
-  if (STATIC) body.querySelectorAll("input,textarea,select").forEach((x) => (x.disabled = true));
+  if (STATIC) body.querySelectorAll("button").forEach((b) => { // на телефоні: лише текстові правки й нові родичі
+    if (!b.closest(".add-rel") && b.textContent !== "Додати спогад") b.hidden = true;
+  });
   render();
 }
 function fillHead(p) {
@@ -1078,6 +1080,65 @@ function setupUi() {
   });
   setupCanvas(); setupSearch(); setupToolbox();
 }
+/* ---------- телефонний блокнот: правки зберігаються в хмарі артефакту ---------- */
+let BASE_P = null, BASE_F = null, cloudTimer = null;
+const SENT = {};
+function corePerson(p) {
+  if (!p) return null;
+  return { given: p.given || "", surname: p.surname || "", patronymic: p.patronymic || "", sex: p.sex || "", living: !!p.living,
+    birth: p.birth || null, death: p.death || null, unverified: !!p.unverified,
+    notes: (p.dossier && p.dossier.notes) || "", memories: (p.dossier && p.dossier.memories) || [] };
+}
+function coreFam(f) { return f ? { partners: f.partners || [], children: f.children || [] } : null; }
+function cloudBase() {
+  BASE_P = {}; for (const id in P) BASE_P[id] = JSON.stringify(corePerson(P[id]));
+  BASE_F = {}; for (const f of F) BASE_F[f.id] = JSON.stringify(coreFam(f));
+}
+function cloudQueue() { clearTimeout(cloudTimer); cloudTimer = setTimeout(cloudSync, 800); setStatus("Є зміни…"); }
+async function cloudSync() {
+  const db = window.claude && await window.claude.use("db");
+  if (!db) { setStatus("Немає зв'язку з хмарою — правка лише на цьому екрані", true); return; }
+  const ops = [];
+  for (const id in P) {
+    const j = JSON.stringify(corePerson(P[id]));
+    if (j !== BASE_P[id] && j !== SENT["p_" + id]) ops.push(["p_" + id, { kind: "p", id, isNew: !(id in BASE_P), data: JSON.parse(j), ts: Date.now() }, j]);
+  }
+  for (const f of F) {
+    const j = JSON.stringify(coreFam(f));
+    if (j !== BASE_F[f.id] && j !== SENT["f_" + f.id]) ops.push(["f_" + f.id, { kind: "f", id: f.id, isNew: !(f.id in BASE_F), data: JSON.parse(j), ts: Date.now() }, j]);
+  }
+  try {
+    for (const [key, doc, j] of ops) { await db.doc("edits/" + key).set(doc); SENT[key] = j; }
+    setStatus("Збережено · " + new Date().toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" }));
+  } catch (e) { setStatus("Не збережено: " + e.message, true); }
+}
+function cloudApply(docs) {
+  let changed = false;
+  for (const d of docs) {
+    if (d.kind === "p") {
+      const key = "p_" + d.id, j = JSON.stringify(d.data);
+      if (SENT[key] === j) continue;
+      const p = P[d.id] = P[d.id] || { id: d.id, latin: "", sources: {}, dossier: { notes: "", memories: [], photos: [], documents: [], sections: [] } };
+      const { notes, memories, ...rest } = d.data;
+      Object.assign(p, rest); p.dossier.notes = notes; p.dossier.memories = memories;
+      SENT[key] = j; changed = true;
+    } else if (d.kind === "f") {
+      const key = "f_" + d.id, j = JSON.stringify(d.data);
+      if (SENT[key] === j) continue;
+      const f = F.find((x) => x.id === d.id);
+      if (f) { f.partners = d.data.partners; f.children = d.data.children; } else F.push({ id: d.id, ...d.data });
+      SENT[key] = j; changed = true;
+    }
+  }
+  if (changed) { buildIndex(); layout(); render(); }
+}
+async function cloudStart() {
+  cloudBase();
+  const db = window.claude && await window.claude.use("db");
+  if (!db) return;
+  db.collection("edits").onSnapshot((snap) => cloudApply(snap.docs.map((x) => x.data())), () => {});
+}
+
 /* ---------- імпорт підготовлених змін (imports/index.json у папці даних) ---------- */
 async function applyImports() {
   if (STATIC) return 0;
@@ -1134,6 +1195,7 @@ async function start() {
     buildIndex();
     if (fillPatronymics() + squareCrops()) markDirty();
     if (await applyImports()) { buildIndex(); markDirty(); }
+    if (STATIC) cloudStart();
     applySettingsUi(); layout(); render(); renderDrawings();
     lastSnap = JSON.stringify(DATA);
     centerOn(DATA.root, 0.85);
