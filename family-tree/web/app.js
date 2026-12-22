@@ -1154,6 +1154,7 @@ async function cloudSync() {
 function cloudApply(docs) {
   let changed = false;
   for (const d of docs) {
+    if (d.ts && d.ts <= (DATA.synced || 0)) continue; // вже перенесено на компʼютер і є у знімку
     if (d.kind === "p") {
       const key = "p_" + d.id, j = JSON.stringify(d.data);
       if (SENT[key] === j) continue;
