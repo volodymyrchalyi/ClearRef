@@ -1,7 +1,7 @@
 /* Родинне дерево — пілот. Без зовнішніх бібліотек. */
 "use strict";
 
-const CARD_W = 144, CARD_H = 182, GAP = 22, SPOUSE_GAP = 12, ROW_H = 300, PH_W = 108, PH_H = 108;
+const CARD_W = 144, CARD_H = 196, GAP = 22, SPOUSE_GAP = 12, ROW_H = 300, PH_W = 108, PH_H = 108;
 const SVGNS = "http://www.w3.org/2000/svg";
 
 let DATA = null;          // увесь family.json
@@ -53,8 +53,9 @@ function year(ev) {
   const m = ev.date.match(/(\d{4})/);
   return m ? m[1] : "";
 }
+function maidenOf(p) { const m = (p.maiden || "").trim(); return m && m !== (p.surname || "").trim() ? m : ""; }
 function fullName(p) {
-  const n = [p.surname, p.given, p.patronymic].filter(Boolean).join(" ").trim();
+  const n = [p.surname, maidenOf(p) && `(${maidenOf(p)})`, p.given, p.patronymic].filter(Boolean).join(" ").trim();
   return n || p.latin || "Без імені";
 }
 function years(p) {
@@ -350,10 +351,12 @@ function render() {
     }
     g.append(ph);
     const line = (cls, y, txt, n) => { const t = sv("text", { class: cls, x: CARD_W / 2, y }); t.textContent = clip(txt, n); g.append(t); };
+    const md = maidenOf(p), dy = md ? 13 : 0;
     line("name", 131, p.surname || p.given || "Без імені", 17);
-    line("surname", 145, p.surname ? p.given || "" : "", 18);
-    line("patr", 159, p.patronymic || "", 19);
-    line("years", 173, cardYears(p), 26);
+    if (md) line("maiden", 144, `(${md})`, 21);
+    line("surname", 145 + dy, p.surname ? p.given || "" : "", 18);
+    line("patr", 159 + dy, p.patronymic || "", 19);
+    line("years", 173 + dy, cardYears(p), 26);
     if (VIS) {
       const hid = hiddenCount(id);
       if (hid || expanded.has(id)) {
@@ -804,6 +807,7 @@ function secMain(p) {
   unv.addEventListener("change", () => { if (unv.checked) delete p.unverified; else p.unverified = true; markDirty(); openDossier(p.id); });
   return sec("Основне", null, true, el("div", { class: "grid2" },
     ...field(p, "Прізвище", () => p.surname, (v) => (p.surname = v)),
+    ...(p.sex === "F" ? field(p, "Дівоче прізвище", () => p.maiden, (v) => (p.maiden = v)) : []),
     ...field(p, "Ім'я", () => p.given, (v) => (p.given = v)),
     ...field(p, "По батькові", () => p.patronymic, (v) => (p.patronymic = v)),
     ...field(p, "Латиницею", () => p.latin, (v) => (p.latin = v)),
@@ -1120,7 +1124,7 @@ let BASE_P = null, BASE_F = null, cloudTimer = null;
 const SENT = {};
 function corePerson(p) {
   if (!p) return null;
-  return { given: p.given || "", surname: p.surname || "", patronymic: p.patronymic || "", sex: p.sex || "", living: !!p.living,
+  return { given: p.given || "", surname: p.surname || "", ...(p.maiden ? { maiden: p.maiden } : {}), patronymic: p.patronymic || "", sex: p.sex || "", living: !!p.living,
     birth: p.birth || null, death: p.death || null, unverified: !!p.unverified,
     notes: (p.dossier && p.dossier.notes) || "", memories: (p.dossier && p.dossier.memories) || [] };
 }
