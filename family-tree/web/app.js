@@ -432,7 +432,24 @@ function drawEdges(edges) {
 function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
 /* ---------- полотно: рух і масштаб ---------- */
+// на телефоні не даємо дереву «відлетіти»: хоч край його завжди лишається на екрані
+function keepInView() {
+  const xs = Object.values(POS); if (!xs.length) return;
+  const r = $("canvas").getBoundingClientRect(), m = 60, k = view.k;
+  let best = null, bestD = Infinity;
+  for (const p of xs) { // наскільки треба зсунути, щоб ця картка стала видимою
+    const x = p.x * k + view.x, y = p.y * k + view.y, w = CARD_W * k, h = CARD_H * k;
+    const mx = Math.min(m, w), my = Math.min(m, h);
+    const dx = x + w < mx ? mx - x - w : x > r.width - mx ? r.width - mx - x : 0;
+    const dy = y + h < my ? my - y - h : y > r.height - my ? r.height - my - y : 0;
+    const d = Math.abs(dx) + Math.abs(dy);
+    if (!d) return;
+    if (d < bestD) { bestD = d; best = [dx, dy]; }
+  }
+  view.x += best[0]; view.y += best[1];
+}
 function applyView() {
+  if (STATIC) keepInView();
   $("viewport").setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
   const st = $("stage"), step = S.gridStep * view.k;
   st.style.backgroundColor = S.bg;
@@ -446,7 +463,8 @@ function applyView() {
 
 function stageSize() {
   const r = $("canvas").getBoundingClientRect();
-  const w = r.width - ($("dossier").hidden ? 0 : 440);
+  // на вузькому екрані досьє закриває все дерево, тому його ширину не віднімаємо
+  const w = r.width - ($("dossier").hidden || window.innerWidth <= 700 ? 0 : 440);
   return { w, h: r.height };
 }
 function centerOn(id, k) {
@@ -492,19 +510,33 @@ function setupCanvas() {
   }, { passive: false });
   const touches = new Map(); let pinch = null;
   const pinchDist = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
-  c.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size === 2) { drag = null; pinch = pinchDist(); } } }, true);
+  c.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    if (e.isPrimary) { touches.clear(); pinch = null; } // перший палець: забуваємо «загублені» дотики
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) { drag = null; pinch = pinchDist(); c.classList.remove("panning"); }
+  }, true);
   c.addEventListener("pointermove", (e) => {
     if (!touches.has(e.pointerId)) return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pinch && touches.size === 2) {
-      const q = pinchDist(), r = c.getBoundingClientRect();
-      zoomAt(q.d / pinch.d, q.x - r.left, q.y - r.top);
-      view.x += q.x - pinch.x; view.y += q.y - pinch.y; applyView();
-      pinch = q; e.stopImmediatePropagation();
-    }
+    if (!pinch || touches.size < 2) return;
+    const q = pinchDist(), r = c.getBoundingClientRect();
+    const k = Math.min(6, Math.max(0.06, view.k * (pinch.d > 10 && q.d > 10 ? q.d / pinch.d : 1))), f = k / view.k;
+    // точка дерева, що була між пальцями, лишається між пальцями
+    view.x = q.x - r.left - (pinch.x - r.left - view.x) * f;
+    view.y = q.y - r.top - (pinch.y - r.top - view.y) * f;
+    view.k = k; applyView(); pinch = q; e.stopImmediatePropagation();
   }, true);
-  const endTouch = (e) => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; };
-  c.addEventListener("pointerup", endTouch, true); c.addEventListener("pointercancel", endTouch, true);
+  const endTouch = (e) => {
+    if (!touches.delete(e.pointerId) || !pinch) return;
+    if (touches.size >= 2) { pinch = pinchDist(); return; }
+    pinch = null;
+    const rest = [...touches][0]; // один палець лишився: далі він просто тягне дерево
+    if (rest) drag = { pid: rest[0], sx: rest[1].x, sy: rest[1].y, vx: view.x, vy: view.y, id: null, moved: true };
+  };
+  window.addEventListener("pointerup", endTouch, true); window.addEventListener("pointercancel", endTouch, true);
+  c.addEventListener("pointercancel", (e) => { if (drag && drag.pid === e.pointerId) { drag = null; c.classList.remove("panning"); } });
+  if (STATIC) for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }); // iPhone: не масштабувати саму сторінку
   c.addEventListener("pointerdown", (e) => {
     if (pinch) return;
     const pan = e.button === 1 || e.button === 2;
@@ -531,16 +563,16 @@ function setupCanvas() {
     }
     if (!pan && tool === "text") { e.preventDefault(); askText(e.clientX, e.clientY, w); return; }
     if (!pan && DRAW_TOOLS.includes(tool)) {
-      drag = { draw: { type: tool, color: drawColor, width: drawWidth, pts: [[w.x, w.y]] } };
+      drag = { pid: e.pointerId, draw: { type: tool, color: drawColor, width: drawWidth, pts: [[w.x, w.y]] } };
       c.setPointerCapture(e.pointerId);
       return;
     }
-    drag = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, id: !pan && node ? node.dataset.id : null, moved: false };
+    drag = { pid: e.pointerId, sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, id: !pan && node ? node.dataset.id : null, moved: false };
     if (drag.id) { drag.px = POS[drag.id].x; drag.py = POS[drag.id].y; }
     c.setPointerCapture(e.pointerId);
   });
   c.addEventListener("pointermove", (e) => {
-    if (!drag) return;
+    if (!drag || drag.pid !== e.pointerId) return;
     if (drag.draw) {
       const w = toWorld(e), pts = drag.draw.pts;
       if (drag.draw.type === "pen") pts.push([w.x, w.y]); else pts[1] = [w.x, w.y];
@@ -552,7 +584,7 @@ function setupCanvas() {
       return;
     }
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === "touch" ? 12 : 4)) return; // палець під час тапу трохи «їде»
     drag.moved = true;
     if (drag.id && !STATIC) {
       POS[drag.id] = { x: drag.px + dx / view.k, y: drag.py + dy / view.k };
@@ -562,8 +594,8 @@ function setupCanvas() {
       view.x = drag.vx + dx; view.y = drag.vy + dy; applyView();
     }
   });
-  c.addEventListener("pointerup", () => {
-    if (!drag) return;
+  c.addEventListener("pointerup", (e) => {
+    if (!drag || drag.pid !== e.pointerId) return;
     c.classList.remove("panning");
     if (drag.draw) {
       $("draft").textContent = "";
@@ -1129,9 +1161,12 @@ function corePerson(p) {
     notes: (p.dossier && p.dossier.notes) || "", memories: (p.dossier && p.dossier.memories) || [] };
 }
 function coreFam(f) { return f ? { partners: f.partners || [], children: f.children || [] } : null; }
+// хмара повертає поля в іншому порядку, тому порівнюємо з відсортованими ключами
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((n) => [n, x[n]])) : x));
+const MINE = new Set(); // що записано з цього екрана: відлуння власних правок не застосовуємо
 function cloudBase() {
-  BASE_P = {}; for (const id in P) BASE_P[id] = JSON.stringify(corePerson(P[id]));
-  BASE_F = {}; for (const f of F) BASE_F[f.id] = JSON.stringify(coreFam(f));
+  BASE_P = {}; for (const id in P) BASE_P[id] = canon(corePerson(P[id]));
+  BASE_F = {}; for (const f of F) BASE_F[f.id] = canon(coreFam(f));
 }
 function cloudQueue() { clearTimeout(cloudTimer); cloudTimer = setTimeout(cloudSync, 800); setStatus("Є зміни…"); }
 async function cloudSync() {
@@ -1139,15 +1174,15 @@ async function cloudSync() {
   if (!db) { setStatus("Немає зв'язку з хмарою — правка лише на цьому екрані", true); return; }
   const ops = [];
   for (const id in P) {
-    const j = JSON.stringify(corePerson(P[id]));
-    if (j !== BASE_P[id] && j !== SENT["p_" + id]) ops.push(["p_" + id, { kind: "p", id, isNew: !(id in BASE_P), data: JSON.parse(j), ts: Date.now() }, j]);
+    const j = canon(corePerson(P[id]));
+    if (j !== (SENT["p_" + id] ?? BASE_P[id])) ops.push(["p_" + id, { kind: "p", id, isNew: !(id in BASE_P), data: JSON.parse(j), ts: Date.now() }, j]);
   }
   for (const f of F) {
-    const j = JSON.stringify(coreFam(f));
-    if (j !== BASE_F[f.id] && j !== SENT["f_" + f.id]) ops.push(["f_" + f.id, { kind: "f", id: f.id, isNew: !(f.id in BASE_F), data: JSON.parse(j), ts: Date.now() }, j]);
+    const j = canon(coreFam(f));
+    if (j !== (SENT["f_" + f.id] ?? BASE_F[f.id])) ops.push(["f_" + f.id, { kind: "f", id: f.id, isNew: !(f.id in BASE_F), data: JSON.parse(j), ts: Date.now() }, j]);
   }
   try {
-    for (const [key, doc, j] of ops) { await db.doc("edits/" + key).set(doc); SENT[key] = j; }
+    for (const [key, doc, j] of ops) { const old = SENT[key]; SENT[key] = j; MINE.add(key + j); try { await db.doc("edits/" + key).set(doc); } catch (e) { SENT[key] = old; throw e; } }
     setStatus("Збережено · " + new Date().toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" }));
   } catch (e) { setStatus("Не збережено: " + e.message, true); }
 }
@@ -1156,15 +1191,15 @@ function cloudApply(docs) {
   for (const d of docs) {
     if (d.ts && d.ts <= (DATA.synced || 0)) continue; // вже перенесено на компʼютер і є у знімку
     if (d.kind === "p") {
-      const key = "p_" + d.id, j = JSON.stringify(d.data);
-      if (SENT[key] === j) continue;
+      const key = "p_" + d.id, j = canon(d.data);
+      if (SENT[key] === j || MINE.has(key + j)) continue;
       const p = P[d.id] = P[d.id] || { id: d.id, latin: "", sources: {}, dossier: { notes: "", memories: [], photos: [], documents: [], sections: [] } };
       const { notes, memories, ...rest } = d.data;
       Object.assign(p, rest); p.dossier.notes = notes; p.dossier.memories = memories;
-      SENT[key] = j; changed = true;
+      SENT[key] = canon(corePerson(p)); changed = true;
     } else if (d.kind === "f") {
-      const key = "f_" + d.id, j = JSON.stringify(d.data);
-      if (SENT[key] === j) continue;
+      const key = "f_" + d.id, j = canon(d.data);
+      if (SENT[key] === j || MINE.has(key + j)) continue;
       const f = F.find((x) => x.id === d.id);
       if (f) { f.partners = d.data.partners; f.children = d.data.children; } else F.push({ id: d.id, ...d.data });
       SENT[key] = j; changed = true;
