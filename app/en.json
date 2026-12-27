@@ -397,5 +397,10 @@
  "Хрестик X": "Cross X",
  "Виноска…": "Callout…",
  "Перемістити виноску": "Move callout",
- "Текст виноски (наприклад 12B, або Cabin1 і з нового рядка Front):": "Callout text (e.g. 12B, or Cabin1 with Front on a new line):"
+ "Текст виноски (наприклад 12B, або Cabin1 і з нового рядка Front):": "Callout text (e.g. 12B, or Cabin1 with Front on a new line):",
+ "Без заливки": "No fill",
+ "Інший…": "Other\u2026",
+ "Колір заливки": "Fill colour",
+ "Змінити заливку": "Change fill",
+ "Заливка замкнених фігур": "Fill for closed shapes"
 }
