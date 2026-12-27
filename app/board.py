@@ -17,7 +17,7 @@ from zipfile import ZipFile, ZIP_STORED
 
 from PySide6.QtCore import QByteArray, QBuffer, QDataStream, QEvent, QIODevice, QLineF, QPoint, QPointF, QRect, QRectF, QSaveFile, QSizeF, QSettings, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QPixmap, QTextCharFormat, QFont, QTextCursor, QTextDocument, QTransform, QUndoCommand, QUndoStack
-from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QInputDialog, QGraphicsEllipseItem,
+from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QInputDialog, QGraphicsEllipseItem, QWidgetAction,
     QGraphicsItem, QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem,
     QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsTextItem, QGraphicsView, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider,
     QHeaderView, QSpinBox, QTextEdit, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -30,6 +30,7 @@ from clipboard_items import ClipboardItems, MIME as ITEMS_MIME
 from note_format import NoteFormat
 import updater
 import theme
+import fill_panel
 import grid_settings
 from grid_settings import GRID_DEFAULTS
 
@@ -1171,6 +1172,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_kind = kind if kind in ("free", "line", "circle", "square", "cross", "arrow", "camera", "eraser") else "free"
         self.draw_width = min(max(self.settings.value("draw/width", 3, type=int), 1), 40)
         self.draw_color = self.settings.value("draw/color", "", type=str) or None
+        self.draw_fill = self.settings.value("draw/fill", "", type=str) or None
+        self.draw_fill_opacity = min(max(self.settings.value("draw/fill_opacity", fill_panel.DEFAULT_OPACITY, type=int), 5), 100)
         ui_size = self.settings.value("interface_font_size", 0, type=int)
         if ui_size > 0:
             self.set_interface_font_size(ui_size)
@@ -1410,6 +1413,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         layers = self.submenu(menu, "Шари", "front")
         layers.addActions([self.front_action, self.forward_action, self.backward_action, self.back_action])
         layers.setEnabled(any_selected)
+        self.add_fill_menu(menu)
         menu.addSeparator()
 
         # Block 4: mode, window, canvas, images
@@ -2260,6 +2264,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.scene.addItem(self.guide)
         self.guide_fill = QGraphicsPathItem(self.guide)
         self.guide_fill.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.guide_fill.setFlag(ITEM.ItemStacksBehindParent)
         self.guide.hide()
         self.callout_preview_mark = QGraphicsPathItem()
         self.callout_preview_mark.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
@@ -2456,6 +2461,13 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         return pen
 
+    @staticmethod
+    def drawing_brush(stroke):
+        """Colour inside a stroke: a translucent fill, a camera's solid body, or None."""
+        if stroke.get("fill_color"):
+            return QColor(stroke["fill_color"])
+        return QColor(stroke["color"]) if stroke.get("fill") else None
+
     def render_drawing(self, card):
         for child in card.childItems():
             if isinstance(child, QGraphicsPathItem) and not isinstance(child, Card):
@@ -2467,9 +2479,10 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             path = path_from(stroke["path"])
             child = QGraphicsPathItem(path, card)
             pen = self.drawing_pen(stroke)
-            child.setPen(pen)
-            if stroke.get("fill"):
-                child.setBrush(pen.color())
+            child.setPen(pen if stroke.get("outline", True) else QPen(Qt.PenStyle.NoPen))
+            brush = self.drawing_brush(stroke)
+            if brush is not None:
+                child.setBrush(brush)
                 shape.addPath(path)
             shape.addPath(QPainterPathStroker(pen).createStroke(path))
         label = card.entry.get("label")
@@ -3354,6 +3367,15 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_color_button.clicked.connect(self.choose_draw_color)
         self.draw_palette.addWidget(self.draw_color_button)
         self.draw_buttons.append((self.draw_color_button, "Колір штриха"))
+        self.draw_fill_button = QPushButton()
+        self.draw_fill_button.setIconSize(QSize(20, 20))
+        self.draw_fill_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.draw_fill_button.setStyleSheet(
+            "QPushButton {background: transparent; color: #e6e6e6; border: 0; border-radius: 6px; padding: 4px 6px;}"
+            "QPushButton:hover {background: #333333;}")
+        self.draw_fill_button.clicked.connect(self.open_draw_fill)
+        self.draw_palette.addWidget(self.draw_fill_button)
+        self.draw_buttons.append((self.draw_fill_button, "Заливка замкнених фігур"))
         self.draw_width_input = QSpinBox()
         self.draw_width_input.setRange(1, 40)
         self.draw_width_input.setSuffix(" px")
@@ -3372,6 +3394,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_palette.hide()
 
     def translate_draw_palette(self):
+        self.draw_fill_button.setText(tr("Заливка"))
         for button, label in self.draw_buttons:
             button.setToolTip(tr(label))
             widget = self.draw_palette.widgetForAction(button) if isinstance(button, QAction) else button
@@ -3384,6 +3407,121 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.draw_color_button.setStyleSheet(
             f"QPushButton {{background: transparent; color: #e6e6e6; border: 0; border-bottom: 3px solid {color}; "
             "border-radius: 0; padding: 3px 6px 1px 6px;}")
+        self.draw_fill_button.setIcon(fill_panel.swatch_icon(self.draw_fill, self.draw_fill_opacity))
+
+    # ---- fill of closed shapes: for new ones from the drawing palette, for existing ones from the context menu
+    def set_draw_fill(self, color, opacity):
+        self.draw_fill, self.draw_fill_opacity = color, opacity
+        self.settings.setValue("draw/fill", color or "")
+        self.settings.setValue("draw/fill_opacity", opacity)
+        self.update_draw_swatch()
+
+    def ask_fill_color(self, color, opacity):
+        """Any colour, with its opacity (alpha) in the same dialog; None when cancelled."""
+        start = QColor(fill_panel.argb(color or self.draw_color or self.model["color"], opacity))
+        chosen = QColorDialog.getColor(start, self, tr("Колір заливки"),
+                                       QColorDialog.ColorDialogOption.ShowAlphaChannel)
+        if not chosen.isValid():
+            return None
+        return chosen.name(), min(100, max(5, round(chosen.alphaF() * 100)))
+
+    def fill_menu_panel(self, menu, color, opacity):
+        panel = fill_panel.FillPanel(color, opacity, lambda: self.draw_color or self.model["color"], menu)
+        holder = QWidgetAction(menu)
+        holder.setDefaultWidget(panel)
+        menu.addAction(holder)
+        return panel
+
+    def open_draw_fill(self):
+        menu = QMenu(self)
+        panel = self.fill_menu_panel(menu, self.draw_fill, self.draw_fill_opacity)
+        panel.changed.connect(self.set_draw_fill)
+
+        def custom():
+            menu.close()
+            QTimer.singleShot(0, choose)
+
+        def choose():
+            chosen = self.ask_fill_color(self.draw_fill, self.draw_fill_opacity)
+            if chosen is not None:
+                self.set_draw_fill(*chosen)
+
+        panel.custom.connect(custom)
+        menu.exec(self.draw_fill_button.mapToGlobal(QPoint(0, self.draw_fill_button.height() + 6)))
+        menu.deleteLater()
+        self.view.setFocus()
+
+    @staticmethod
+    def fillable(stroke):
+        return bool(stroke.get("fill_color")) or fill_panel.is_closed(path_from(stroke["path"]))
+
+    def fillable_cards(self):
+        return [card for card in self.selected_cards(("drawing",))
+                if not card.entry.get("camera") and not card.entry.get("locked")
+                and any(self.fillable(stroke) for stroke in card.entry["strokes"])]
+
+    @classmethod
+    def filled_strokes(cls, strokes, color, opacity):
+        """Copy of the strokes with every closed one filled (color None = without fill)."""
+        result = []
+        for stroke in strokes:
+            stroke = dict(stroke)
+            if cls.fillable(stroke):
+                if color is None:
+                    if not stroke.get("outline", True):
+                        continue  # only the fill was left of it
+                    stroke.pop("fill_color", None)
+                else:
+                    if not stroke.get("fill_color"):
+                        path = path_from(stroke["path"])
+                        path.setFillRule(Qt.FillRule.WindingFill)  # no holes where a loop crosses itself
+                        stroke["path"] = encode_path(path)
+                    stroke["fill_color"] = fill_panel.argb(color, opacity)
+            result.append(stroke)
+        return result or strokes  # a drawing never becomes empty
+
+    def fill_cards(self, originals, color, opacity):
+        for card, strokes in originals.items():
+            if self.cards.get(card.entry["id"]) is card:
+                card.entry["strokes"] = self.filled_strokes(strokes, color, opacity)
+                self.render_drawing(card)
+
+    def add_fill_menu(self, menu):
+        cards = self.fillable_cards()
+        if not cards:
+            return
+        current = next((QColor(stroke["fill_color"]) for card in cards for stroke in card.entry["strokes"]
+                        if stroke.get("fill_color")), None)
+        color = current.name() if current is not None else None
+        opacity = max(5, round(current.alphaF() * 100)) if current is not None else self.draw_fill_opacity
+        fill = self.submenu(menu, "Заливка", "fill")
+        panel = self.fill_menu_panel(fill, color, opacity)
+        originals = {card: deepcopy(card.entry["strokes"]) for card in cards}
+        session = {}
+
+        def begin():
+            session["before"] = self.edit_state()
+
+        def finish():  # everything tried while the menu was open is one undo step
+            before = session.pop("before", None)
+            if before is not None:
+                self.record_edit(before, tr("Змінити заливку"))
+
+        def choose():
+            chosen = self.ask_fill_color(panel.color, panel.opacity)
+            if chosen is not None:
+                before = self.edit_state()
+                self.fill_cards(originals, *chosen)
+                self.record_edit(before, tr("Змінити заливку"))
+
+        def custom():
+            menu.close()
+            QTimer.singleShot(0, choose)
+
+        fill.aboutToShow.connect(begin)
+        fill.aboutToHide.connect(finish)
+        panel.changed.connect(lambda value, amount: self.fill_cards(originals, value, amount))
+        panel.custom.connect(custom)
 
     def set_draw_color(self, color):
         self.draw_color = color
@@ -3479,6 +3617,31 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             pieces.append(current)
         return pieces, hit
 
+    def erase_filled(self, stroke, path, center, radius):
+        """Rub a hole in a filled shape. The first touch splits it into a fill without outline and the outline line."""
+        brush = QPainterPath()
+        brush.addEllipse(center, radius, radius)
+        rest = path.subtracted(brush) if path.intersects(brush) else path
+        parts = [dict(stroke, path=encode_path(rest), outline=False)] if not rest.isEmpty() else []
+        if not stroke.get("outline", True):
+            return parts if rest is not path else [stroke]
+        line = {key: value for key, value in stroke.items() if key != "fill_color"}
+        pieces, touched = [], rest is not path
+        for polygon in path.toSubpathPolygons():
+            left, hit = self.erase_polyline(list(polygon), center, radius + stroke["width"] / 2)
+            pieces.extend(left)
+            touched = touched or hit
+        if not touched:
+            return [stroke]
+        result = QPainterPath()
+        for piece in pieces:
+            result.moveTo(piece[0])
+            for point in piece[1:]:
+                result.lineTo(point)
+        if pieces:
+            parts.append(dict(line, path=encode_path(result)))
+        return parts
+
     def erase_at(self, position):
         radius = self.eraser_radius()
         state = self.erasing
@@ -3498,6 +3661,11 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 reach = local + stroke["width"] / 2
                 if not path.boundingRect().adjusted(-reach, -reach, reach, reach).contains(center):
                     strokes.append(stroke)
+                    continue
+                if stroke.get("fill_color"):
+                    parts = self.erase_filled(stroke, path, center, local)
+                    changed = changed or parts != [stroke]
+                    strokes.extend(parts)
                     continue
                 if stroke.get("fill") or card.entry.get("camera"):
                     hit = QPainterPathStroker()
@@ -3593,6 +3761,7 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             angle = round(math.atan2(delta.y(), delta.x()) / step) * step
             position = start + QPointF(math.cos(angle), math.sin(angle)) * math.hypot(delta.x(), delta.y())
         if kind == "free":
+            path.setFillRule(Qt.FillRule.WindingFill)
             path.lineTo(position)
         elif kind == "camera":
             paths = self.camera_paths(start, position)
@@ -3640,8 +3809,17 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                     path.lineTo(position)
                     path.lineTo(base - side)
             self.drawing = start, path, parent, kind, width, color
-        self.guide_fill.setPath(QPainterPath())
+        fill = QPainterPath()
+        if self.draw_fill and self.shape_closed(kind, path):
+            fill = path
+            self.guide_fill.setPen(QPen(Qt.PenStyle.NoPen))
+            self.guide_fill.setBrush(QColor(fill_panel.argb(self.draw_fill, self.draw_fill_opacity)))
+        self.guide_fill.setPath(fill)
         self.guide.setPath(path)
+
+    @staticmethod
+    def shape_closed(kind, path):
+        return kind in ("circle", "square") or kind == "free" and fill_panel.is_closed(path)
 
     def show_camera_guide(self, paths, color):
         """Live preview of a camera: open rays plus a filled body, drawn a little heavier than other strokes."""
@@ -3665,6 +3843,9 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
         self.drawing = None
         self.guide.hide()
         self.guide_fill.setPath(QPainterPath())
+        filled = bool(self.draw_fill) and self.shape_closed(kind, path)
+        if filled and kind == "free":
+            path.closeSubpath()
         paths = path if kind == "camera" else (path,)
         if paths[0].isEmpty() or (kind != "free" and start == position):
             return
@@ -3679,6 +3860,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
             stroke_width = editing.entry["strokes"][0]["width"]
         strokes = [{"path": encode_path(transform.map(part)), "width": stroke_width,
                     "color": color, "fill": index == 1} for index, part in enumerate(paths)]
+        if filled:
+            strokes = self.filled_strokes(strokes, self.draw_fill, self.draw_fill_opacity)
         if editing is None:
             card = self.new_annotation("drawing", start, parent=parent, marker=kind in ("circle", "square", "cross"),
                                        camera=kind == "camera", strokes=strokes)
@@ -4543,8 +4726,8 @@ class BoardWindow(NoteFormat, ClipboardItems, ExtraFeatures, PureRefActions, QMa
                 if kind == "drawing":
                     for stroke in mark.entry["strokes"]:
                         pen = self.drawing_pen(stroke)
-                        painter.setPen(pen)
-                        painter.setBrush(pen.color() if stroke.get("fill") else Qt.BrushStyle.NoBrush)
+                        painter.setPen(pen if stroke.get("outline", True) else Qt.PenStyle.NoPen)
+                        painter.setBrush(self.drawing_brush(stroke) or Qt.BrushStyle.NoBrush)
                         painter.drawPath(path_from(stroke["path"]))
                 else:
                     background = QColor(mark.entry["background"] or "transparent")
